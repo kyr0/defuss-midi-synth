@@ -1,5 +1,5 @@
-import { M as MidiStream, f as finite, i as integer, n as normalizeOptions, s as selectEngine, r as readBytes, a as isNativeProfile, b as nativePart, F as FM_WASM_ASSET, W as WASM_ASSET, c as soundFontBytes, d as isSynthProfile, w as withProfileSources, p as packEvent, S as SOUNDFONT_ASSET, e as engineKind, g as bankBytes, h as inputBytes, m as moduleKey, O as OPERAND_MAX, j as MAX_SONG_BYTES } from './profile-store-CtY7XS1N.js';
-export { G as GM_PROGRAMS, k as MidiParser, P as PROFILE_DESCRIPTORS, l as SYNTH_PROFILES, o as createProfileStore, q as isReset, t as openProfileStore } from './profile-store-CtY7XS1N.js';
+import { M as MidiStream, f as finite, i as integer, n as normalizeOptions, s as selectEngine, r as readBytes, a as isNativeProfile, b as nativePart, m as moduleKey, c as isSoundFontEngine, d as soundFontBytes, e as isSynthProfile, w as withProfileSources, p as packEvent, g as checkSoundFontEngine, S as SOUNDFONT_ASSET, h as engineKind, j as bankBytes, k as inputBytes, O as OPERAND_MAX, l as MAX_SONG_BYTES } from './profile-store-BtVhdV8v.js';
+export { G as GM_PROGRAMS, o as MidiParser, P as PROFILE_DESCRIPTORS, q as SYNTH_PROFILES, t as createProfileStore, u as isReset, v as openProfileStore } from './profile-store-BtVhdV8v.js';
 
 class MidiSynth {
   constructor(context, node, info, base, owned, timeout, options) {
@@ -109,8 +109,8 @@ class MidiSynth {
   static async part(kind, base, soundfont, timeout, compile, onProgress, sources, withWasm = true, readWasm = readBytes) {
     if (isNativeProfile(kind)) return nativePart(kind, base, sources, compile, timeout, onProgress, withWasm, readWasm);
     const [wasm, font] = await Promise.all([
-      withWasm ? readWasm(new URL(kind === "fm" || kind === "sb16-opl3" ? FM_WASM_ASSET : WASM_ASSET, base), timeout, onProgress) : void 0,
-      kind === "soundfont" ? soundFontBytes(soundfont, base, SOUNDFONT_ASSET, timeout, onProgress) : void 0
+      withWasm ? readWasm(new URL(moduleKey(kind), base), timeout, onProgress) : void 0,
+      isSoundFontEngine(kind) ? soundFontBytes(soundfont, base, SOUNDFONT_ASSET, timeout, onProgress) : void 0
     ]);
     const copy = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     const part = { kind, key: moduleKey(kind) };
@@ -218,7 +218,7 @@ class MidiSynth {
     integer(bank, 0, OPERAND_MAX, "bank");
     integer(program, 0, 127, "program");
     if (!this.current.presets.some((p) => p.bank === bank && p.program === program)) throw new RangeError(`The ${this.current.kind} engine has no preset ${bank}:${program}`);
-    if (this.current.kind !== "soundfont" && bank === 128 && channel !== 9) throw new RangeError(`The ${this.current.kind} engine plays bank 128 (percussion) on channel 10 (channel index 9) only`);
+    if (!isSoundFontEngine(this.current.kind) && bank === 128 && channel !== 9) throw new RangeError(`The ${this.current.kind} engine plays bank 128 (percussion) on channel 10 (channel index 9) only`);
     return this.send({ type: "preset", channel, bank, program }, time);
   }
   /** Returns every channel to its General MIDI state. */
@@ -236,22 +236,24 @@ class MidiSynth {
   panic() {
     return this.request("panic");
   }
-  /** Replaces the SoundFont (bytes, or a URL relative to baseUrl) and resolves with the new info. Clears queued events
-   *  and, while the SoundFont engine plays, stops file playback; a rejected SoundFont keeps the loaded one. Without
-   *  the SoundFont engine it rejects before downloading. */
-  async loadSoundFont(source) {
+  /** Replaces the SoundFont of kind's engine (TinySoundFont by default; bytes, or a URL relative to baseUrl) and
+   *  resolves with the new info. Clears queued events and, while that engine plays, stops file playback; a rejected
+   *  SoundFont keeps the loaded one. Without that engine loaded it rejects before downloading. */
+  async loadSoundFont(source, kind = "soundfont") {
     if (this.disposed) throw new Error("Synth is disposed");
-    if (!this.current.engines.includes("soundfont")) throw new Error("The soundfont engine is not loaded");
+    checkSoundFontEngine(kind);
+    if (!this.current.engines.includes(kind)) throw new Error(`The ${kind} engine is not loaded`);
     const bytes = await soundFontBytes(source, this.base, SOUNDFONT_ASSET, this.timeout, this.options.onProgress);
-    this.current = await this.request("loadSoundFont", [bytes]);
+    this.current = await this.request("loadSoundFont", [bytes, kind]);
     return this.current;
   }
   /** Opens a SoundFont and selects it in one operation. A playing MIDI keeps its position across the change. */
-  async useSoundFont(source) {
+  async useSoundFont(source, kind = "soundfont") {
     if (this.disposed) throw new Error("Synth is disposed");
-    if (this.loading.has("soundfont")) throw new Error("The soundfont engine is loading");
-    await this.reload("soundfont", !this.current.engines.includes("soundfont"), source);
-    return this.useEngine("soundfont");
+    checkSoundFontEngine(kind);
+    if (this.loading.has(kind)) throw new Error(`The ${kind} engine is loading`);
+    await this.reload(kind, !this.current.engines.includes(kind), source);
+    return this.useEngine(kind);
   }
   /** Makes kind's engine play, fetching and compiling it first when needed, and resolves with the new info. A loaded
    *  file keeps its position and plays on; scheduled events are cleared. */

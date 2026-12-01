@@ -39,7 +39,7 @@
           <li class="nav-menu-item"><a class="nav-menu-link" href="#your-midi">Your MIDI</a></li>
         </ul>
       </nav>
-      <div class="mk-header-actions"><span class="badge">v0.3.0</span><button id="power" disabled class="btn" type="button" data-size="sm">Start audio</button></div>
+      <div class="mk-header-actions"><span class="badge">v0.5.0</span><button id="power" disabled class="btn" type="button" data-size="sm">Start audio</button></div>
     </div>
   </header>
 
@@ -50,6 +50,17 @@
         <p>Authentic live virtual hardware chip emulation in WebAssembly (ROM/Wavetable based):</p>
       </div>
       <div class="card-grid" id="sound-cards" role="group" aria-labelledby="sound-card-title"></div>
+      <div class="sf2-player" id="sf2-player" role="group" aria-labelledby="sf2-title">
+        <h3 id="sf2-title">SoundFont (SF2)</h3>
+        <label>SoundFont <select id="sf2-font" class="select" data-size="sm"></select></label>
+        <label>Engine
+          <select id="sf2-engine" class="select" data-size="sm">
+            <option value="" disabled selected>Select engine</option>
+            <option value="soundfont">TinySoundFont 0.9</option>
+            <option value="fluidsynth">FluidSynth 2.6.3</option>
+          </select>
+        </label>
+      </div>
       <p id="card-status" role="status"></p>
     </section>
 
@@ -213,7 +224,7 @@
     <!-- The instrument: a DOS window with the display, the controls and the keys. -->
     <section class="instrument window" id="synth" aria-labelledby="synth-title">
       <div class="window-title"><h2 id="synth-title">General MIDI, in the browser.</h2><span id="led" class="led" aria-hidden="true"></span></div>
-      <p class="window-lead">Two synthesizers in WebAssembly: an emulated OPL3 FM chip and SoundFont samples. Every General MIDI program, on the audio clock.</p>
+      <p class="window-lead">Play General MIDI with the selected sound card or SoundFont engine.</p>
       <div class="display">
         <div class="display-meta"><span id="engine-label">SOUND BLASTER PCI 128</span><span id="rate">— Hz · STEREO</span></div>
         <div class="display-main"><div><div class="patch-label">SELECTED PROGRAM</div><div id="patch-name">Piano 1</div><div id="bank-label">Bank 0 · General MIDI</div></div><canvas id="scope" width="520" height="120" aria-label="Live waveform"></canvas></div>
@@ -242,18 +253,18 @@
           <dl class="engines">
             <dt>Sound Blaster 16 (OPL3)</dt><dd>One emulated Yamaha YMF262 (Nuked OPL3), driven by libADLMIDI game banks.</dd>
             <dt>Sound Blaster 16 (CQM)</dt><dd>One emulated Creative CQM, the OPL3-compatible chip of later Sound Blaster 16 cards (Nuked CQM), with the same game banks.</dd>
-            <dt>SoundFont</dt><dd>Sample-based TinySoundFont.</dd>
+            <dt>SoundFont</dt><dd>Sample-based synthesis with TinySoundFont or FluidSynth.</dd>
           </dl>
         </div>
         <div class="mk-footer-col">
           <h3 class="mk-footer-heading">On the audio clock</h3>
-          <p>Synthesis in an AudioWorklet: notes and file messages act at their output frame, and a song switches engines without losing its place.</p>
+          <p>Synthesis in an AudioWorklet: the scheduler dispatches events at their output frame, FluidSynth applies synthesis changes on its 64-frame grid, and a song switches engines without losing its place.</p>
         </div>
         <div class="mk-footer-col">
           <h3 class="mk-footer-heading">Sources</h3>
           <ul class="mk-footer-list">
             <li>Based on parts of <a href="https://github.com/Wohlstand/libADLMIDI">libADLMIDI</a> · <a href="https://github.com/nukeykt/Nuked-OPL3">Nuked OPL3</a></li>
-            <li><a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a></li>
+            <li><a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a> · <a href="https://github.com/FluidSynth/fluidsynth/tree/v2.6.3">FluidSynth 2.6.3</a></li>
             <li><a href="https://github.com/kyr0/bergium">Bergium</a> by Aron Homberg (kyr0), after Butterchurn and MilkDrop (<a href="visualizer/LICENSES.txt">licences</a>)</li>
             <li><a href="https://shadcn.defuss.org">defuss-shadcn</a> · <a href="fonts/LICENSE.txt">IBM VGA 8x14 by VileR (CC BY-SA 4.0), Press Start 2P</a></li>
           </ul>

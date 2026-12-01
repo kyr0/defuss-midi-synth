@@ -1,4 +1,4 @@
-import { FM_WASM_ASSET, readBytes, WASM_ASSET } from './assets.ts';
+import { FLUID_WASM_ASSET, FM_WASM_ASSET, readBytes, WASM_ASSET } from './assets.ts';
 import { MAX_PROFILE_ASSET_BYTES } from './profile-voices.ts';
 import { PROFILE_DESCRIPTORS, type NativeProfile, type ProfileSource, type ProfileSourceMap } from './profiles.ts';
 import type { EngineKind, ProgressListener } from './types.ts';
@@ -8,12 +8,13 @@ export interface NativePart { kind: NativeProfile; key: string; wasm?: ArrayBuff
  *  by key alone when the worklet compiled that module before (moduleKey); with the SoundFont for the soundfont engine
  *  and the pack for a native profile. Chrome delivers a WebAssembly.Module in processorOptions but not through the
  *  node's port (the processor never receives that message). */
-export type EnginePart = NativePart | { kind: 'soundfont' | 'fm' | 'sb16-opl3'; key: string; module?: WebAssembly.Module; wasm?: ArrayBuffer; soundfont?: ArrayBuffer };
+export type EnginePart = NativePart | { kind: 'soundfont' | 'fluidsynth' | 'fm' | 'sb16-opl3'; key: string; module?: WebAssembly.Module; wasm?: ArrayBuffer; soundfont?: ArrayBuffer };
 const MAX_PROFILE_WASM_BYTES = 64 * 1024 * 1024;
 
 /** The module an engine runs on, as a key: 'fm' and 'sb16-opl3' share fm-synth.wasm, so a synthesizer that holds one
  *  compiles it once for both. */
 export function moduleKey(kind: EngineKind): string {
+  if (kind === 'fluidsynth') return FLUID_WASM_ASSET;
   return kind === 'fm' || kind === 'sb16-opl3' ? FM_WASM_ASSET : kind === 'soundfont' ? WASM_ASSET : `assets/profiles/${kind}.wasm`;
 }
 async function bytes(source: ProfileSource, base: URL, limit: number, timeout?: number, progress?: ProgressListener, read = readBytes): Promise<ArrayBuffer> {

@@ -56,5 +56,20 @@
     "author": "Zandro Reveille",
     "licence": "CC BY-SA 4.0",
     "use": "Demo page only, loaded from the Hugging Face model repo; not in this repository."
+  },
+  "fluidSynth": {
+    "repository": "https://github.com/FluidSynth/fluidsynth",
+    "version": "2.6.3",
+    "commit": "cd8b576ae6d33b805378356e5b33ec9f9c5b2e1b",
+    "archive": "vendor/sources/fluidsynth-2.6.3.tar.gz",
+    "gcem": {
+      "repository": "https://github.com/kthohr/gcem",
+      "version": "1.18.0",
+      "commit": "012ae73c6d0a2cb09ffe86475f5c6fba3926e200",
+      "archive": "vendor/sources/gcem-1.18.0.tar.gz"
+    },
+    "emscripten": "4.0.10",
+    "script": "scripts/build-fluidsynth.sh",
+    "patch": "native/fluidsynth/embedded.patch"
   }
 }

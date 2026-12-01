@@ -59,3 +59,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-11-25T05:13:41Z s=5ed957d1 DONE fp=a562fca09167 cov=98.0% paths=ARCH.md,CHANGELOG.md,HARDWARE_PROFILES.md,Makefile(+43)
 2026-11-25T05:21:54Z s=5ed957d1 DONE fp=60d880e5400f cov=98.0% paths=CHANGELOG.md,README.md,VALIDATION.md,docs/ARCH.md(+5)
 2026-11-25T05:57:34Z s=5ed957d1 DONE fp=efa76ee91a87 cov=98.0% paths=THIRD_PARTY.md,docs/ARCH.md,docs/app.js,docs/fm_banks/ibk_files/ibk/IBK.H(+2)
+2026-12-01T07:19:40Z s=19f66ca8 DONE fp=d62055c56b7b cov=98.4% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+50)
+2026-12-01T07:41:12Z s=19f66ca8 DONE fp=d83d96677f0e cov=98.4% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+50)
+2026-12-01T07:43:42Z s=19f66ca8 DONE fp=0e3fceca44e1 cov=98.4% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+48)

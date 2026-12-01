@@ -3,6 +3,7 @@ import { inputBytes, MAX_BANK_BYTES, MAX_SOUNDFONT_BYTES, type ProgressListener 
 
 /** The served file names beside the package's JavaScript. */
 export const WASM_ASSET = 'assets/midi-synth.wasm';
+export const FLUID_WASM_ASSET = 'assets/fluidsynth.wasm';
 export const FM_WASM_ASSET = 'assets/fm-synth.wasm';
 export const SOUNDFONT_ASSET = 'assets/TimGM6mb.sf2.br';
 export const BROTLI_WASM_ASSET = 'assets/brotli-decompressor.wasm';

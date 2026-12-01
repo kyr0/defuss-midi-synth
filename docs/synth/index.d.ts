@@ -1,5 +1,5 @@
-import { E as EngineOptions, S as SynthProfile, P as ProfileSourceMap, a as SoundFontSource, b as ProgressListener, c as SynthInfo, d as ProfileSources, T as TimedEvent, e as SynthEvent, f as EngineKind, B as BankSource, M as MidiLoadOptions, g as PlaybackInfo, R as RenderStats } from './profile-store-Ci50o3_k.js';
-export { F as FmInfo, L as LoadProgress, h as MidiMetadata, i as PROFILE_DESCRIPTORS, j as Preset, k as ProfileAvailability, l as ProfileDescriptor, m as ProfileStorage, n as ProfileStorageFile, o as ProfileStore, p as ProfileUserAssets, q as SYNTH_PROFILES, r as StoredProfileSources, s as createProfileStore, t as openProfileStore } from './profile-store-Ci50o3_k.js';
+import { E as EngineOptions, S as SynthProfile, P as ProfileSourceMap, a as SoundFontSource, b as ProgressListener, c as SynthInfo, d as ProfileSources, T as TimedEvent, e as SynthEvent, f as SoundFontEngine, g as EngineKind, B as BankSource, M as MidiLoadOptions, h as PlaybackInfo, R as RenderStats } from './profile-store-DktSSLIo.js';
+export { F as FmInfo, L as LoadProgress, i as MidiMetadata, j as PROFILE_DESCRIPTORS, k as Preset, l as ProfileAvailability, m as ProfileDescriptor, n as ProfileStorage, o as ProfileStorageFile, p as ProfileStore, q as ProfileUserAssets, r as SYNTH_PROFILES, s as StoredProfileSources, t as createProfileStore, u as openProfileStore } from './profile-store-DktSSLIo.js';
 
 interface SynthOptions extends Omit<EngineOptions, 'sampleRate'> {
     profile?: SynthProfile;
@@ -90,12 +90,12 @@ declare class MidiSynth {
     sendMidi(bytes: ArrayLike<number>, time?: number): Promise<void>;
     clearScheduled(): Promise<void>;
     panic(): Promise<void>;
-    /** Replaces the SoundFont (bytes, or a URL relative to baseUrl) and resolves with the new info. Clears queued events
-     *  and, while the SoundFont engine plays, stops file playback; a rejected SoundFont keeps the loaded one. Without
-     *  the SoundFont engine it rejects before downloading. */
-    loadSoundFont(source: SoundFontSource): Promise<SynthInfo>;
+    /** Replaces the SoundFont of kind's engine (TinySoundFont by default; bytes, or a URL relative to baseUrl) and
+     *  resolves with the new info. Clears queued events and, while that engine plays, stops file playback; a rejected
+     *  SoundFont keeps the loaded one. Without that engine loaded it rejects before downloading. */
+    loadSoundFont(source: SoundFontSource, kind?: SoundFontEngine): Promise<SynthInfo>;
     /** Opens a SoundFont and selects it in one operation. A playing MIDI keeps its position across the change. */
-    useSoundFont(source: SoundFontSource): Promise<SynthInfo>;
+    useSoundFont(source: SoundFontSource, kind?: SoundFontEngine): Promise<SynthInfo>;
     /** Makes kind's engine play, fetching and compiling it first when needed, and resolves with the new info. A loaded
      *  file keeps its position and plays on; scheduled events are cleared. */
     useEngine(kind: EngineKind): Promise<SynthInfo>;
@@ -153,5 +153,5 @@ declare class MidiParser {
  *  The FM engine's banks carry no names, so its presets take these. */
 declare const GM_PROGRAMS: readonly ["Acoustic Grand Piano", "Bright Acoustic Piano", "Electric Grand Piano", "Honky-tonk Piano", "Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavi", "Celesta", "Glockenspiel", "Music Box", "Vibraphone", "Marimba", "Xylophone", "Tubular Bells", "Dulcimer", "Drawbar Organ", "Percussive Organ", "Rock Organ", "Church Organ", "Reed Organ", "Accordion", "Harmonica", "Tango Accordion", "Acoustic Guitar (nylon)", "Acoustic Guitar (steel)", "Electric Guitar (jazz)", "Electric Guitar (clean)", "Electric Guitar (muted)", "Overdriven Guitar", "Distortion Guitar", "Guitar Harmonics", "Acoustic Bass", "Electric Bass (finger)", "Electric Bass (pick)", "Fretless Bass", "Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Synth Bass 2", "Violin", "Viola", "Cello", "Contrabass", "Tremolo Strings", "Pizzicato Strings", "Orchestral Harp", "Timpani", "String Ensemble 1", "String Ensemble 2", "SynthStrings 1", "SynthStrings 2", "Choir Aahs", "Voice Oohs", "Synth Voice", "Orchestra Hit", "Trumpet", "Trombone", "Tuba", "Muted Trumpet", "French Horn", "Brass Section", "SynthBrass 1", "SynthBrass 2", "Soprano Sax", "Alto Sax", "Tenor Sax", "Baritone Sax", "Oboe", "English Horn", "Bassoon", "Clarinet", "Piccolo", "Flute", "Recorder", "Pan Flute", "Blown Bottle", "Shakuhachi", "Whistle", "Ocarina", "Lead 1 (square)", "Lead 2 (sawtooth)", "Lead 3 (calliope)", "Lead 4 (chiff)", "Lead 5 (charang)", "Lead 6 (voice)", "Lead 7 (fifths)", "Lead 8 (bass + lead)", "Pad 1 (new age)", "Pad 2 (warm)", "Pad 3 (polysynth)", "Pad 4 (choir)", "Pad 5 (bowed)", "Pad 6 (metallic)", "Pad 7 (halo)", "Pad 8 (sweep)", "FX 1 (rain)", "FX 2 (soundtrack)", "FX 3 (crystal)", "FX 4 (atmosphere)", "FX 5 (brightness)", "FX 6 (goblins)", "FX 7 (echoes)", "FX 8 (sci-fi)", "Sitar", "Banjo", "Shamisen", "Koto", "Kalimba", "Bag pipe", "Fiddle", "Shanai", "Tinkle Bell", "Agogo", "Steel Drums", "Woodblock", "Taiko Drum", "Melodic Tom", "Synth Drum", "Reverse Cymbal", "Guitar Fret Noise", "Breath Noise", "Seashore", "Bird Tweet", "Telephone Ring", "Helicopter", "Applause", "Gunshot"];
 
-export { BankSource, EngineKind, EngineOptions, GM_PROGRAMS, MidiLoadOptions, MidiParser, MidiSynth, PlaybackInfo, ProfileSourceMap, ProfileSources, ProgressListener, RenderStats, SoundFontSource, SynthEvent, SynthInfo, SynthProfile, TimedEvent, isReset };
+export { BankSource, EngineKind, EngineOptions, GM_PROGRAMS, MidiLoadOptions, MidiParser, MidiSynth, PlaybackInfo, ProfileSourceMap, ProfileSources, ProgressListener, RenderStats, SoundFontEngine, SoundFontSource, SynthEvent, SynthInfo, SynthProfile, TimedEvent, isReset };
 export type { SynthOptions, SynthStatus };

@@ -1,8 +1,10 @@
 import { cards, variantSources } from '../docs/sound-cards.js';
 import { renderWav } from '../docs/render.js';
+import { checkFluidSynthWorklet } from './fluidsynth-worklet-parity.mjs';
 import { checkFx } from './fx-e2e.mjs';
 import { chromium } from '@playwright/test';
 import { serve } from './serve.mjs';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { midiFixture, musFixture, rmiFixture, soundfont } from '../tests/fixtures.ts';
 import { gusFixture } from '../tests/vintage-fixtures.ts';
@@ -119,8 +121,23 @@ try {
   await page.selectOption('#speed', '2');
   await title("At Doom's Gate (E1M1) · Doom");
   assert.equal(await page.locator('#tracks input:checked').inputValue(), '1');
-  const fast = await position(); await page.waitForTimeout(1500); const moved = await position() - fast;
-  assert.ok(moved > 2.2 && moved < 3.8, `2x moved ${moved} s in 1.5 s`);
+  // The title changes before the first seek-slider refresh. Sample two live slider updates
+  // on the page clock so automation round trips and the stale initial value do not enter the rate.
+  const observedRate = await page.locator('#seek').evaluate(async slider => {
+    const nextUpdate = previous => new Promise(resolve => {
+      const poll = () => {
+        const value = Number(slider.value);
+        if (value !== previous) resolve({ value, time: performance.now() });
+        else requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    });
+    const first = await nextUpdate(Number(slider.value));
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    const last = await nextUpdate(Number(slider.value));
+    return (last.value - first.value) * 1000 / (last.time - first.time);
+  }, undefined, {timeout: 10000});
+  assert.ok(observedRate > 1.6 && observedRate < 2.4, `2x observed rate ${observedRate}`);
   await page.selectOption('#speed', '1');
   const skipFrom = await position(); await page.click('#forward');
   await page.waitForFunction(from => Number(document.querySelector('#seek').value) >= from + 9, skipFrom);
@@ -295,6 +312,37 @@ try {
     assert.equal(await text('#card-status'), '');
     assert.equal(await page.locator('#toggle').getAttribute('aria-pressed'), 'true');
   }
+  // The SoundFont row plays the PCI 128's SF2 and the open TimGM6mb on FluidSynth and on TinySoundFont, each pair at its
+  // own trim; the engine list shows no engine while a card plays.
+  assert.equal(await page.locator('#sf2-engine').inputValue(), '');
+  assert.deepEqual(await page.locator('#sf2-font option:not([hidden])').evaluateAll(options => options.map(o => o.value)), ['pci128.sf2', 'TimGM6mb']);
+  const pciFontRequests = () => cardRequests.filter(path => path.endsWith('/pci128.sf2')).length;
+  const sf2 = async (select, value, engineLabel, key) => {
+    await page.selectOption(select, value); await label(engineLabel); await checkGain(key);
+    assert.equal(await page.locator('.card-cover[aria-pressed=true]').count(), 0, 'no card plays while a SoundFont does');
+    assert.equal(await page.locator('#sf2-engine').inputValue(), key.split(':')[0]);
+    await sounding(); assert.equal(await text('#card-status'), '');
+  };
+  await sf2('#sf2-engine', 'fluidsynth', 'FLUIDSYNTH / PCI 128 SF2 (2 MB)', 'fluidsynth:pci128.sf2');
+  assert.equal(await text('#soundfont-name'), 'PCI 128 SF2 (2 MB)'); assert.equal(pciFontRequests(), 1);
+  await sf2('#sf2-font', 'TimGM6mb', 'FLUIDSYNTH / TIMGM6MB', 'fluidsynth:TimGM6mb');
+  assert.equal(await text('#soundfont-name'), 'TimGM6mb');
+  // A WAV download renders on FluidSynth with TimGM6mb at its trim, as an independent render does.
+  await page.locator('#fx-compressor').uncheck();
+  const fluidPending = page.waitForEvent('download', { timeout: 60000 });
+  await page.locator('#tracks .track-download').first().click();
+  const fluidBytes = await readFile(await (await fluidPending).path());
+  const fluidMidi = await readFile(`docs/music/${doomTracks[0].file}`);
+  const fluidWav = await renderWav(doomTracks[0].file, { engine: 'fluidsynth', soundfont: 'assets/TimGM6mb.sf2.br', cardGain: 10 ** (baseTrimDb['fluidsynth:TimGM6mb'] / 20) },
+    s => { const info = s.loadMidi(fluidMidi); s.play(); return info.duration + 2; }, () => {});
+  assert.ok(fluidBytes.equals(Buffer.from(await fluidWav.arrayBuffer())), 'the FluidSynth download plays TimGM6mb at its trim');
+  await page.locator('#fx-compressor').check();
+  await sf2('#sf2-engine', 'soundfont', 'TINYSOUNDFONT / TIMGM6MB', 'soundfont:TimGM6mb');
+  await sf2('#sf2-font', 'pci128.sf2', 'TINYSOUNDFONT / PCI 128 SF2 (2 MB)', 'soundfont:pci128.sf2');
+  await sf2('#sf2-engine', 'fluidsynth', 'FLUIDSYNTH / PCI 128 SF2 (2 MB)', 'fluidsynth:pci128.sf2');
+  assert.equal(pciFontRequests(), 1, 'the PCI 128 SoundFont downloads once and then comes from the browser cache');
+  await page.click(variant('sb16-cqm')); await label('LIBADLMIDI / NUKED CQM · BANK 16'); await pressed(variant('sb16-cqm'), 'true');
+  assert.equal(await page.locator('#sf2-engine').inputValue(), '');
   await page.fill('#game-search', 'jazz jackrabbit 2');
   await album('jazz-jackrabbit-2-1998'); await title('Lab Rat · Jazz Jackrabbit 2');
   await label('LIBADLMIDI / NUKED CQM · BANK 0'); await pressed(variant('sb16-cqm'), 'true'); await checkGain('sb16-cqm');
@@ -319,14 +367,17 @@ try {
   const expected = ['sb128_EAPCI2M.ECW', 'sb128_EAPCI4M.ECW', 'sb128_EAPCI8M.ECW',
     'gus-gf1-1024k.dspack', 'awe32--emu8000-gm-rom-synthgs.dspack', 'awe64--emu8000-gm-rom-synthgs.dspack',
     'awe32.wasm', 'awe64.wasm', 'fm-synth.wasm',
-    'sb-pci128.wasm', 'sb16-cqm.wasm', 'gus-gf1.wasm'].sort();
+    'sb-pci128.wasm', 'sb16-cqm.wasm', 'gus-gf1.wasm',
+    // The SoundFont row's: the PCI 128 SoundFont, both SF2 engines and the decoder of the Brotli-compressed TimGM6mb.
+    'pci128.sf2', 'fluidsynth.wasm', 'midi-synth.wasm', 'brotli-decompressor.wasm'].sort();
   assert.deepEqual(cardRequests.map(url => url.split('/').pop()).sort(), expected);
   const stored = await page.evaluate(async () => {
     const parent = await (await navigator.storage.getDirectory()).getDirectoryHandle('defuss-storage');
     const directory = await parent.getDirectoryHandle('midi-sound-cards');
     return Array.fromAsync(directory.keys());
   });
-  assert.deepEqual(stored.sort(), expected.map(name => name.toLowerCase()).sort());
+  // The library fetches the Brotli decoder itself, past the page's core cache.
+  assert.deepEqual(stored.sort(), expected.filter(name => name !== 'brotli-decompressor.wasm').map(name => name.toLowerCase()).sort());
   // A new page only has persistent storage. Block downloads to distinguish OPFS from the HTTP cache.
   const second = await context.newPage(), blocked = [];
   await context.grantPermissions([], { origin: url });
@@ -354,9 +405,26 @@ try {
   await second.waitForFunction(() => document.querySelector('#midi-in').textContent === 'WEB MIDI: BLOCKED IN SITE SETTINGS' &&
     !document.querySelector('#midi-permission').disabled);
   await context.grantPermissions(['midi', 'midi-sysex'], { origin: url });
-  await second.locator('#midi-permission').waitFor({ state: 'hidden' });
-  const inputNames = await second.evaluate(async () => [...(await navigator.requestMIDIAccess()).inputs.values()].map(input => input.name || 'Keyboard'));
-  assert.equal(await second.locator('#midi-in').textContent(), 'WEB MIDI: ' + (inputNames.join(', ').toUpperCase() || 'NO KEYBOARD'));
+  const midiPlatform = await second.evaluate(async () => {
+    const permission = (await navigator.permissions.query({ name: 'midi' })).state;
+    try {
+      const access = await navigator.requestMIDIAccess();
+      return { permission, names: [...access.inputs.values()].map(input => input.name || 'Keyboard') };
+    } catch (error) { return { permission, error: error.name, message: error.message }; }
+  });
+  assert.equal(midiPlatform.permission, 'granted');
+  if (midiPlatform.names) {
+    await second.locator('#midi-permission').waitFor({ state: 'hidden' });
+    assert.equal(await second.locator('#midi-in').textContent(), 'WEB MIDI: ' + (midiPlatform.names.join(', ').toUpperCase() || 'NO KEYBOARD'));
+  } else {
+    // Linux headless hosts can grant MIDI permission while lacking the ALSA sequencer.
+    assert.ok(process.platform === 'linux' && !existsSync('/dev/snd/seq'));
+    assert.equal(midiPlatform.error, 'InvalidStateError');
+    assert.match(midiPlatform.message, /platform dependent initialization failed/i);
+    await second.waitForFunction(() => document.querySelector('#midi-in').textContent === 'WEB MIDI: ACCESS UNAVAILABLE'
+      && !document.querySelector('#midi-permission').disabled);
+    console.log('Verified Web MIDI unavailable-state UI on Linux without /dev/snd/seq');
+  }
   // The renderer must use the selected card's bank and cached core as well.
   await second.click('label.album:has(input[value="doom-1993"])');
   await second.waitForFunction(() => document.querySelector('#track-title').textContent === 'Intro · Doom');
@@ -496,6 +564,7 @@ try {
   await checkGain(undefined);
   assert.equal(await page.locator('.card-cover[aria-pressed=true]').count(), 0, 'a user SoundFont has its own identity');
   assert.equal(await text('#engine-label'), 'TINYSOUNDFONT / YOUR SOUNDFONT');
+  assert.equal(await page.locator('#sf2-font').inputValue(), 'custom'); assert.equal(await page.locator('#sf2-engine').inputValue(), 'soundfont');
   assert.equal(await page.locator('#program option').count(), 2);
   await page.click('[data-note="62"]'); await page.click('#panic');
   const downloadEvent = page.waitForEvent('download'); await page.click('#take-download');
@@ -508,6 +577,12 @@ try {
   await page.setInputFiles('#file', { name: 'broken.sf2', mimeType: 'application/octet-stream', buffer: Buffer.from(new Uint8Array(64)) });
   await page.waitForFunction(() => /Invalid SoundFont/.test(document.querySelector('#message').textContent));
   assert.equal(await page.locator('#program option').count(), 2, 'a rejected SoundFont keeps the loaded one');
+  await page.selectOption('#sf2-engine','fluidsynth');
+  await label('FLUIDSYNTH / YOUR SOUNDFONT');
+  assert.equal(await page.locator('#program option').count(), 2);
+  await page.selectOption('#sf2-engine','soundfont');
+  await label('TINYSOUNDFONT / YOUR SOUNDFONT');
+  assert.equal(await checkFluidSynthWorklet(page), 8192);
   // Public API test using a real AudioContext, real WASM, real worklet and analyzer.
   const fmModulesBefore = fmModules.length;
   const evidence = await page.evaluate(async ({ midiBytes, sineFont, gus32, gus14 }) => {
@@ -570,18 +645,28 @@ try {
     let refused = ''; try { await synth.useProfile('gus-gf1', { wasm: foreign }); } catch (e) { refused = e.message; }
     const gusAfter = (await synth.useProfile('gus-gf1', { assets: new Uint8Array(gus14) })).maxVoices;
     const sysex = { heldVoices, afterSend, afterMidi, badSysex, opl3: opl3.kind, opl3Voices: opl3.maxVoices, missing, stillPlaying, refused, gusAfter };
+    const fluid = await synth.useEngine('fluidsynth');
+    if (fluid.kind !== 'fluidsynth' || fluid.profile || fluid.presets.length !== 136) throw new Error('Lazy FluidSynth load failed');
+    await synth.useSoundFont(new Uint8Array(sineFont), 'fluidsynth');
+    await synth.selectPreset(3,128,0); await synth.noteOn(3,60,115);
+    await wait(120);
+    const fluidRms = rms();
+    await synth.loadSoundFont(new Uint8Array(sineFont), 'fluidsynth');
     const back = await synth.useEngine('soundfont');
     const engines = { kind: fm.kind, engines: fm.engines, banks: fm.fm.banks.length, bank: synth.info.fm.bank, voices: fm.maxVoices, fmSounding, fmBadBank, fmDrumChannel, badRate, back: back.kind, backPresets: back.presets.length };
     synth.setGain(0.3); await synth.resume();
     const stats = await synth.status(); await Promise.all([synth.dispose(), synth.dispose()]);
     const callerContextPreserved = context.state !== 'closed';
     let disposedRejected = false; try { await synth.noteOn(0,60); } catch { disposedRejected = true; }
-    const second = await MidiSynth.create({ context, baseUrl:new URL('./synth/',location.href) }); await second.dispose();
+    const second = await MidiSynth.create({ context, engine:'fluidsynth', baseUrl:new URL('./synth/',location.href) });
+    if (second.info.kind !== 'fluidsynth' || second.info.presets.length !== 136) throw new Error('Cold FluidSynth load failed');
+    await second.dispose();
     await context.close();
     const owned = await MidiSynth.create({ baseUrl:new URL('./synth/',location.href) }); await owned.resume(); await owned.dispose();
-    return { sysex, info: { engine: info.engine, presets: info.presets.length, first: info.presets[0], maxVoices: info.maxVoices }, sounding, voices, drums, badPreset, overflow,
+    return { fluidRms, sysex, info: { engine: info.engine, presets: info.presets.length, first: info.presets[0], maxVoices: info.maxVoices }, sounding, voices, drums, badPreset, overflow,
       duration:meta.duration, paused, pausedAgain, ended, sinePresets: sines.presets.length, badFont, keptFont, stats, callerContextPreserved, disposedRejected, ownedContextClosed:owned.context.state === 'closed', engines, sourceRms, silenced };
   }, { midiBytes: [...midiFixture()], sineFont: [...soundfont()], gus32: [...gusFixture()], gus14: [...gusFixture(14)] });
+  assert.ok(evidence.fluidRms > 0.001, 'FluidSynth produces audio in Chromium');
   assert.equal(evidence.info.engine, 'TinySoundFont 0.9'); assert.equal(evidence.info.presets, 136);
   assert.ok(evidence.sounding > 0.001, 'Actual audio output must be nonzero'); assert.ok(evidence.voices > 0);
   assert.ok(evidence.drums > 0.001, 'A drum kit on channel 4 must sound');

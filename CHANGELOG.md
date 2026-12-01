@@ -1,8 +1,18 @@
 # Changelog
 
+## 0.5.0 (2026-12-01)
+
+The first release since 0.3.0. It also ships the 0.4.0 changes below, which were never released on their own.
+
+- Add the optional FluidSynth 2.6.3 SF2 engine to the browser player, AudioWorklet and offline renderer. The bundled standalone reactor builds from pinned sources with Emscripten 4.0.10.
+- `useSoundFont` and `loadSoundFont` accept a target SF2 engine. Offline rendering also supports `useSoundFont` during playback.
+- The demo's Sound Card section has a SoundFont row: the Sound Blaster PCI 128's 2 MB SoundFont or the open TimGM6mb, on TinySoundFont or FluidSynth. The PCI 128 SoundFont is no longer a hidden variant of the SoundBlaster 128 card. Each SoundFont has a gain trim per engine in `docs/card-loudness.json`, measured against the SB16 OPL3; the PCI 128 SoundFont on TinySoundFont drops from 3.0 to 0.5 dB.
+- The package bundles the instrument data of the five player cards in `dist/assets/profiles/`: the AWE32 and AWE64 EMU8000 ROM and GS banks, the PCI 128's 2, 4 and 8 MB ECW wavesets and its SoundFont, and the Gravis GF1 patches, under their owners' terms ([THIRD_PARTY.md](THIRD_PARTY.md)). The AWE cores still need a local build.
+- Removed: the `roland-sc55`, `roland-sc55mk2` and `roland-mt32` profiles, with their cores, ROM lists and tests. `SYNTH_PROFILES` lists seven profiles.
+
 ## 0.4.0 (not released)
 
-Not released: the Roland and AWE profiles have not yet played real ROMs, and that run is pending.
+Never released on its own; 0.5.0 ships these changes without the Roland profiles, which 0.5.0 removes.
 
 - Ten hardware profiles: `soundfont`, `sb16-opl3`, `sb16-cqm`, `awe32`, `awe64`, `sb-pci128`, `gus-gf1`, `roland-sc55`, `roland-sc55mk2` and `roland-mt32`. Options `profile` and `profileSources`, `useProfile(profile, sources?)` on both facades, `info.profile`, and the exports `SYNTH_PROFILES` and `PROFILE_DESCRIPTORS`, whose `availability` and `userAssets` say what the package ships and what the user supplies. `sb16-opl3` is libADLMIDI on one OPL3 chip at the level of `fm`; the legacy `fm` engine stays, beside the profiles.
 - Native cores behind one ABI (version 2, `native/profiles/profile_pack.h`), one isolated WebAssembly reactor each, resampled to the output rate by `NativeClock`: Nuked CQM under libADLMIDI, an ECW reconstruction, an UltraMID reconstruction on GUSEMU32's GF1 mixer, SoundCarcass for the SC-55 and SC-55mkII, Munt for the MT-32, and AWE32Emu for the AWE32 and AWE64, built only locally. The package ships every core but AWE in `dist/assets/profiles/`.

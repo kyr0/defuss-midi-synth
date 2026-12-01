@@ -2,7 +2,7 @@
 // engine. The controls use defuss-shadcn's Audio markup and styles, but this module drives them: the sound comes from
 // the AudioWorklet, not from an <audio> element.
 import { PROFILE_DESCRIPTORS } from './synth/index.js';
-import { soundCards, cardSources, pciSoundFontLabel } from './sound-cards.js';
+import { soundCards, cardSources, SF2_ENGINES, soundFonts, soundFontSource, soundFontTrimDb } from './sound-cards.js';
 import { mountCrate } from './crates.js';
 import { createOplPlayer } from './vgm-player.js';
 import { renderWav, save } from './render.js';
@@ -45,11 +45,12 @@ function el(tag, props = {}, ...children) {
  * - engineChanged(info): the piano's lists follow the engine.
  * - setVolume(value): the page's output gain, 0 to 1; volumeChanged(value) is the player's call back into it.
  * - message(text): the display's status line.
- * - soundFontName(): what the SoundFont engine plays, for the bank line.
+ * - soundFontName(): what the SoundFont engines play, for the bank line.
+ * - userFont(): the bytes of the user's SF2 file, once loaded; useFont(source, name) records the SoundFont now playing.
  * - sound(album): what a WAV download plays on (docs/render.js): the engine shown, album's FM bank, the SoundFont.
  * - progress(event): the page's progress bar.
  */
-export async function createPlayer({ startAudio, readWasm, startOutput, analyser, engineChanged, message, setVolume, setCardGain, soundFontName, cardFont, storageWarning, sound, progress }) {
+export async function createPlayer({ startAudio, readWasm, startOutput, analyser, engineChanged, message, setVolume, setCardGain, soundFontName, userFont, useFont, storageWarning, sound, progress }) {
   const $ = id => document.getElementById(id);
   for (const slot of document.querySelectorAll('#player [data-icon]')) slot.outerHTML = icon(slot.dataset.icon);
   const music = new URL('./music/', import.meta.url);
@@ -118,14 +119,14 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
   /** The engines that play the game banks: libADLMIDI on one OPL3, on one CQM, and the legacy multi-chip engine. */
   const FM = new Set(['sb16-opl3', 'sb16-cqm', 'fm']);
   /** The built-in engines' names; a profile is named by its descriptor. */
-  const ENGINE_NAMES = { 'sb16-opl3': 'Sound Blaster 16 (OPL3)', 'sb16-cqm': 'Sound Blaster 16 (CQM)', soundfont: pciSoundFontLabel };
+  const ENGINE_NAMES = { 'sb16-opl3': 'Sound Blaster 16 (OPL3)', 'sb16-cqm': 'Sound Blaster 16 (CQM)', soundfont: 'TinySoundFont', fluidsynth: 'FluidSynth' };
+  const SF2 = new Set(SF2_ENGINES);
   const engineName = (kind, synth) => ENGINE_NAMES[kind] ?? PROFILE_DESCRIPTORS[kind]?.label ?? synth?.info.engine ?? kind;
   const defaultVariant = cards.find(card => card.id === 'sb128').variants[0];
   let engineKind = defaultVariant.kind;
   const lastVariant = new Map(cards.map(card => [card.id, card.variants[0]]));
   const loaded = new Map(), packs = {};
   function remember(variant, sources) {
-    if (sources?.soundfont) cardFont(sources.soundfont);
     if (sources?.assets) packs[variant.kind] = sources;
     loaded.set(variant.kind, variant);
   }
@@ -134,15 +135,18 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
     const synth = await startAudio(async () => {
       initialized = true;
       sources = await cardSources(variant, progress, storageWarning);
-      return { engine: variant.kind, soundfont: sources?.soundfont, profileSources: sources?.assets ? { [variant.kind]: sources } : undefined };
+      return { engine: variant.kind, profileSources: sources?.assets ? { [variant.kind]: sources } : undefined };
     });
     if (initialized) remember(variant, sources);
     return synth;
   }
-  function markEngine(kind, variant) {
+  /** Marks kind's engine as playing: variant's card and toggle, or on an SF2 engine the SoundFont row; trimDb is the gain
+   *  trim of card-loudness.json. */
+  function markEngine(kind, variant, trimDb = variant?.trimDb ?? 0) {
     engineKind = kind;
+    $('sf2-engine').value = SF2.has(kind) ? kind : '';
     const selectedCard = cards.find(card => card.variants.includes(variant));
-    setCardGain(10 ** ((variant?.trimDb ?? 0) / 20));
+    setCardGain(10 ** (trimDb / 20));
     for (const card of cards) {
       const active = card === selectedCard;
       if (active) lastVariant.set(card.id, variant);
@@ -164,7 +168,7 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
       list.hidden = true; $('soundfont-name').hidden = false; $('soundfont-name').textContent = 'Nuked OPL · register playback'; return;
     }
     list.hidden = !fm; $('soundfont-name').hidden = fm;
-    if (!fm) { $('soundfont-name').textContent = kind === 'soundfont' ? soundFontName() : engineName(kind, synth); return; }
+    if (!fm) { $('soundfont-name').textContent = SF2.has(kind) ? soundFontName() : engineName(kind, synth); return; }
     const info = synth?.info.fm, bank = info?.bank ?? album.fm?.bank ?? 0;
     const names = info ? info.banks.map((name, i) => [i, name]) : album.fm ? [[album.fm.bank, album.fm.name]] : [];
     list.replaceChildren(...(bank < 0 ? [new Option('Your WOPL file', '-1')] : []),
@@ -347,36 +351,70 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
   $('speed').onchange = act(async () => { await (await transport()).setPlaybackRate(Number($('speed').value)); });
   $('volume').oninput = () => { volume = Number($('volume').value); muted = false; $('mute').setAttribute('aria-pressed', 'false'); setVolume(volume); };
   $('mute').onclick = () => { muted = !muted; $('mute').setAttribute('aria-pressed', String(muted)); setVolume(muted ? 0 : volume); };
-  // Serialize engine changes. Only the newest waiting click may change the active card.
+  // Serialize engine changes. Only the newest waiting choice may change the engine.
   let switches = Promise.resolve(), requested = 0;
-  function selectCard(card, variant) {
-    const ticket = ++requested;
+  /** Runs change(current) after the earlier changes, with busy marked busy; change resolves with the synthesizer, or
+   *  nothing when a newer choice came (current() is false). */
+  function serialize(busy, change) {
+    const ticket = ++requested, current = () => ticket === requested;
     const select = async () => {
-      if (ticket !== requested) return;
-      const kind = variant.kind;
+      if (!current()) return;
       $('card-status').textContent = '';
-      const cover = $(`cover-${card.id}`);
-      cover.setAttribute('aria-busy', 'true');
+      busy.setAttribute('aria-busy', 'true');
       try {
-        const synth = await start(variant);
-        if (variant.file && loaded.get(kind) !== variant) {
-          const sources = await cardSources(variant, progress, storageWarning);
-          if (ticket !== requested) return;
-          if (sources.soundfont) await synth.useSoundFont(sources.soundfont);
-          else await synth.useProfile(kind, sources);
-          remember(variant, sources);
-        } else if (synth.info.kind !== kind) await synth.useEngine(kind);
-        markEngine(kind, variant);
+        const synth = await change(current);
+        if (!synth) return;
+        const kind = synth.info.kind;
         await gameBank(synth, album);
         showBank(synth); await engineChanged(synth.info);
-        message(`${engineName(kind, synth)}: ${FM.has(kind) ? `${synth.info.fm.banks[synth.info.fm.bank] ?? 'your bank'}, ${synth.info.maxVoices} voices` : `${synth.info.presets.length} presets`}.`);
+        message(`${engineName(kind, synth)}${SF2.has(kind) ? ` · ${soundFontName()}` : ''}: ${FM.has(kind) ? `${synth.info.fm.banks[synth.info.fm.bank] ?? 'your bank'}, ${synth.info.maxVoices} voices` : `${synth.info.presets.length} presets`}.`);
       } catch (error) {
-        if (ticket === requested) { $('card-status').textContent = error.message; message(error.message); }
-      } finally { cover.removeAttribute('aria-busy'); }
+        if (current()) {
+          $('sf2-engine').value = SF2.has(engineKind) ? engineKind : '';
+          $('sf2-font').value = sf2Fonts.get(sf2Kind) ?? $('sf2-font').value;
+          $('card-status').textContent = error.message; message(error.message);
+        }
+      } finally { busy.removeAttribute('aria-busy'); }
     };
     switches = switches.then(select, select);
     return switches;
   }
+  function selectCard(card, variant) {
+    return serialize($(`cover-${card.id}`), async current => {
+      const kind = variant.kind, synth = await start(variant);
+      if (variant.file && loaded.get(kind) !== variant) {
+        const sources = await cardSources(variant, progress, storageWarning);
+        if (!current()) return;
+        await synth.useProfile(kind, sources);
+        remember(variant, sources);
+      } else if (synth.info.kind !== kind) await synth.useEngine(kind);
+      markEngine(kind, variant);
+      return synth;
+    });
+  }
+  // The SoundFont row: a SoundFont (the PCI 128's, TimGM6mb or the user's file) on TinySoundFont or FluidSynth. Each
+  // engine keeps the SoundFont it loaded last (sf2Fonts), so a switch back loads nothing.
+  const sf2Fonts = new Map();
+  let sf2Kind = 'soundfont';
+  $('sf2-font').replaceChildren(...soundFonts.map(font => new Option(font.label, font.id)),
+    Object.assign(new Option('Your SoundFont file', 'custom'), { hidden: true, disabled: true }));
+  /** Plays the SoundFont chosen in the row on kind's engine; without an engine chosen, on the one that played last. */
+  function selectSoundFont(kind = $('sf2-engine').value || sf2Kind, font = $('sf2-font').value) {
+    return serialize($('sf2-player'), async current => {
+      const source = font === 'custom' ? userFont() : await soundFontSource(font, progress, storageWarning);
+      if (!current()) return;
+      let fresh = false;
+      const synth = await startAudio(() => { fresh = true; return { engine: kind, soundfont: source }; });
+      if (!fresh && sf2Fonts.get(kind) !== font) await synth.useSoundFont(source, kind);
+      else if (synth.info.kind !== kind) await synth.useEngine(kind);
+      sf2Fonts.set(kind, font); sf2Kind = kind;
+      useFont(source, font === 'custom' ? undefined : soundFonts.find(f => f.id === font).name);
+      markEngine(kind, undefined, font === 'custom' ? 0 : soundFontTrimDb(kind, font));
+      return synth;
+    });
+  }
+  $('sf2-engine').onchange = () => selectSoundFont();
+  $('sf2-font').onchange = () => selectSoundFont();
   $('sound-cards').replaceChildren(...cards.map(card => {
     const cover = el('button', { id: `cover-${card.id}`, className: 'card-cover', type: 'button', 'aria-label': `${card.name} (${card.year})` },
       el('img', { src: card.cover.href, alt: '' }), el('span', { className: 'album-year', textContent: String(card.year) }), el('strong', { textContent: card.name }));
@@ -493,7 +531,13 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
     /** The engine buttons follow the synthesizer, after the user loads a file into it. */
     engineShown(synth) {
       const kind = synth.info.kind;
-      if (kind === 'soundfont') loaded.delete(kind);
+      if (SF2.has(kind)) {
+        // The user's SoundFont file now plays on kind's engine.
+        sf2Fonts.set(kind, 'custom'); sf2Kind = kind;
+        const custom = $('sf2-font').querySelector('option[value="custom"]');
+        custom.hidden = custom.disabled = false; $('sf2-font').value = 'custom';
+        markEngine(kind, undefined, 0); showBank(synth); return;
+      }
       const variant = FM.has(kind) ? cards.find(card => card.id === 'sb16').variants.find(v => v.kind === kind) : loaded.get(kind);
       markEngine(kind, variant); showBank(synth);
     },

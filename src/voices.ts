@@ -82,17 +82,13 @@ export interface SoundFontExports {
   synth_preset_name(index: number): number;
 }
 
-/** TinySoundFont with one SoundFont 2 file. */
-export class SoundFontVoices implements Voices {
-  readonly kind = 'soundfont';
-  readonly name = SOUNDFONT_ENGINE;
-  private readonly wasm: SoundFontExports;
-  private readonly output: PlanarOutput;
+/** Common SF2 loader and planar ABI. Each engine supplies its own MIDI and rendering semantics. */
+abstract class Sf2Voices<T extends SoundFontExports> {
+  protected readonly wasm: T;
+  protected readonly output: PlanarOutput;
   private list: Preset[] = [];
-  /** The GM Master Volume as an amplitude factor; FFh and the resets return it to 1. */
-  private master = 1;
-  constructor(instance: WebAssembly.Instance, soundfont: Uint8Array, private readonly options: Required<EngineOptions>) {
-    this.wasm = instance.exports as unknown as SoundFontExports;
+  constructor(instance: WebAssembly.Instance, soundfont: Uint8Array, private readonly options: Required<EngineOptions>, private readonly gainDb: number) {
+    this.wasm = instance.exports as unknown as T;
     this.wasm._initialize?.();
     this.output = new PlanarOutput(this.wasm.memory, this.wasm.synth_render(0));
     this.load(soundfont);
@@ -103,7 +99,7 @@ export class SoundFontVoices implements Voices {
     const at = w.synth_buffer(bytes.byteLength);
     if (!at) throw new Error('SoundFont buffer allocation failed');
     new Uint8Array(w.memory.buffer, at, bytes.byteLength).set(bytes);
-    if (!w.synth_load(at, bytes.byteLength, this.options.sampleRate, SOUNDFONT_GAIN_DB, this.options.maxVoices)) throw new Error('Invalid SoundFont: not an SF2 file, or out of memory');
+    if (!w.synth_load(at, bytes.byteLength, this.options.sampleRate, this.gainDb, this.options.maxVoices)) throw new Error('Invalid SoundFont: not an SF2 file, or out of memory');
     const presets: Preset[] = [];
     for (let i = 0, count = w.synth_preset_count(); i < count; i++) {
       presets.push({ bank: w.synth_preset_bank(i), program: w.synth_preset_program(i), name: text(w.memory, w.synth_preset_name(i), 20).trim() });
@@ -112,6 +108,18 @@ export class SoundFontVoices implements Voices {
   }
   presets(): Preset[] { return this.list.map(p => ({ ...p })); }
   maxVoices(): number { return this.options.maxVoices; }
+  setPreset(channel: number, bank: number, program: number): boolean { return this.wasm.synth_set_preset(channel, bank, program) === 1; }
+  voices(): number { return this.wasm.synth_voices(); }
+}
+
+/** TinySoundFont with one SoundFont 2 file. */
+export class SoundFontVoices extends Sf2Voices<SoundFontExports> implements Voices {
+  readonly kind = 'soundfont';
+  readonly name = SOUNDFONT_ENGINE;
+  private master = 1;
+  constructor(instance: WebAssembly.Instance, font: Uint8Array, options: Required<EngineOptions>) {
+    super(instance, font, options, SOUNDFONT_GAIN_DB);
+  }
   message(status: number, data1: number, data2: number): void {
     if (status === MIDI_RESET) this.master = 1;
     this.wasm.synth_message(status, data1, data2);
@@ -124,15 +132,59 @@ export class SoundFontVoices implements Voices {
     const level = masterVolume(bytes, offset, length);
     if (level >= 0) this.master = (level / 16383) ** 3;
   }
-  setPreset(channel: number, bank: number, program: number): boolean { return this.wasm.synth_set_preset(channel, bank, program) === 1; }
   render(left: Float32Array, right: Float32Array, at: number, n: number): void {
     // TinySoundFont renders nothing while no voice sounds; zeros are cheaper than the call.
     if (!this.wasm.synth_voices()) { left.fill(0, at, at + n); right.fill(0, at, at + n); return; }
     this.wasm.synth_render(n);
     this.output.copy(left, right, at, n, this.master);
   }
-  voices(): number { return this.wasm.synth_voices(); }
   close(): void { /* the instance is released with the engine */ }
+}
+
+/** The exports of fluidsynth.wasm (native/fluidsynth/bridge.c): the SF2 ABI plus SysEx, a hard silence and release. */
+export interface FluidSynthExports extends SoundFontExports {
+  synth_sysex_buffer(): number;
+  synth_sysex(length: number): number;
+  synth_silence(): void;
+  synth_close(): void;
+  synth_block_size(): number;
+}
+
+/** FluidSynth 2.6.3 with one SoundFont 2 file, in its own reactor instance (src/reactor.ts). VERIFIED: -14 dB is
+ *  FluidSynth's own default synth.gain of 0.2 (src/synth/fluid_synth.c of the pinned 2.6.3 archive), which leaves its
+ *  reverb and chorus headroom; matching TinySoundFont's -6 dB instead would change FluidSynth's upstream balance. The
+ *  demo evens the levels per engine with card-loudness.json trims. VERIFIED: GM Master Volume is a linear output gain
+ *  here, because the pinned fluid_synth_sysex handles only MIDI tuning, GM/GM2 System On, GS DT1 and XG messages. */
+export class FluidSynthVoices extends Sf2Voices<FluidSynthExports> implements Voices {
+  readonly kind = 'fluidsynth';
+  readonly name = 'FluidSynth 2.6.3';
+  private readonly heap: HeapWriter;
+  private readonly sysexAt: number;
+  private master = 1;
+  constructor(instance: WebAssembly.Instance, font: Uint8Array, options: Required<EngineOptions>) {
+    if (options.sampleRate > 96000) throw new RangeError('FluidSynth supports sample rates from 8000 to 96000 Hz');
+    super(instance, font, options, -14);
+    this.heap = new HeapWriter(this.wasm.memory);
+    this.sysexAt = this.wasm.synth_sysex_buffer() >>> 0;
+  }
+  message(status: number, data1: number, data2: number): void {
+    if (status === MIDI_RESET) this.master = 1;
+    this.wasm.synth_message(status, data1, data2);
+  }
+  sysex(bytes: Uint8Array, offset: number, length: number): void {
+    const level = masterVolume(bytes, offset, length);
+    if (level >= 0) { this.master = level / 16383; return; }
+    this.heap.write(this.sysexAt, bytes, offset, length);
+    this.wasm.synth_sysex(length);
+    // Keep the bank-selection mode set by GM/GS/XG, and apply the host's hard reset.
+    if (isResetMessage(bytes, offset, length)) this.message(MIDI_RESET, 0, 0);
+  }
+  render(left: Float32Array, right: Float32Array, at: number, n: number): void {
+    this.wasm.synth_render(n); // Chorus and reverb can continue after the last voice.
+    this.output.copy(left, right, at, n, this.master);
+  }
+  silence(): void { this.wasm.synth_silence(); }
+  close(): void { this.wasm.synth_close(); }
 }
 
 /** The exports of fm-synth.wasm (native/fm.cpp). */

@@ -1,5 +1,30 @@
 # Validation
 
+## FluidSynth 0.5.0 integration, 2026-12-01
+
+Base repository commit `e38c98638081a876e78994fbf1b72a7e13b8da2d`. Upstream FluidSynth 2.6.3 and GCEM 1.18.0 are pinned in `upstream.lock.json`. Emscripten 4.0.10 produced `fluidsynth.wasm` (285,344 bytes, SHA-256 `81fe0a17c1afae289ef89709e131b263a2699ced56e7fc2d5b54b4dfddddec36`). Independent builds from the checkout and from the bundled source archives produced identical binaries.
+
+| Check | Observed result |
+| --- | --- |
+| Native vs. WASM | `bash scripts/build-fluidsynth.sh --parity` rendered 54,079 stereo frames at 48 kHz from TimGM6mb, including pitch bend, channel-10 percussion and release. Maximum absolute sample error 7.45 × 10⁻⁹, RMS error 5.32 × 10⁻¹⁰, reference peak 0.07166. |
+| Chromium worklet vs. Node offline | A synthetic SF2, a note starting at frame 13, pitch bend and note-off produced identical left and right Float32 arrays across 8,192 stereo frames at 48 kHz. |
+| SF2 lifecycle | 136 TimGM6mb presets and three synthetic presets. Changing only sample PCM at the same offsets changed pitch in the target instance. An independent instance retained its original pitch. Repeating successful and failed loads did not grow linear memory beyond the measured warm size. |
+| Timing and MIDI | A frame-13 note took effect on the next 64-frame synthesis boundary. Irregular caller partitions produced identical PCM. Sustain, RPN pitch-bend range, GM master mute/unmute, GM/GM2/GS/XG reset and a kit on channel index 3 passed. In the synthetic bank a subsequent program change to 0 kept the kit on channel 3. CC0=0 followed by program 0 restored the melodic patch. |
+| Effects and rates | CC120 left a measurable reverb tail with zero active voices. Transport panic silenced it. Endpoints of 8 and 96 kHz rendered audio. A request at 192 kHz was rejected. |
+| Render throughput | Intel Xeon Platinum 8573C, Linux x64, Node 24.22.3. Five warmed runs of five seconds each, stereo 48 kHz and 128-frame calls, looped SF2 with reverb and chorus sends. Median speed was 25.6× real time at 32 sustained voices, 9.6× at 128 and 6.7× at 256. `node --experimental-transform-types scripts/bench-fluidsynth.mjs` repeats the measurement. These medians characterize offline throughput. |
+
+The release checks used Node 24.22.1, Bun 1.4.3 and Chromium 141.0.7390.37. The TypeScript and lint checks passed. All 142 Node tests and all 19 Python unit tests passed. The linked AWE32/AWE64 modules came from this checkout's `docs/soundcards/` and were supplied at `profile-assets/local-builds/` to exercise the optional tests. Shared-source coverage was 98.39% of lines. Clean Node and Bun consumers imported the packed tarball and rendered PCM. The Chromium suite passed with an empty browser error list and measured RMS 0.02967 from the live FluidSynth AudioWorklet. The Linux runner had no ALSA sequencer, so the real Web MIDI permission check exercised the granted-but-unavailable device state. Physical MIDI hardware was outside this run.
+
+## FluidSynth on main and the demo's SoundFont row, 2026-12-01
+
+VERIFIED: the FluidSynth sources, module and archives above were copied onto main at `e38c986`, which is the 0.5.0 tree's base. `scripts/integrity.mjs` verified 81 pinned vendor files. The tests ran on macOS arm64 with Node 24.22.1, Bun 1.4.3 and Playwright's Chromium.
+
+| Check | Observed result |
+| --- | --- |
+| Gate | `make verify` (lint, test, coverage, e2e) passed under the defuss-vae gate. Shared-source line coverage was 98.39%. |
+| SoundFont row in Chromium | `make e2e` played the PCI 128 SoundFont and TimGM6mb on FluidSynth and on TinySoundFont. Each switch showed its engine label, applied its trim, kept a track sounding and pressed no card. The PCI 128 SoundFont downloaded once, and later choices read it from the origin private file system. With the compressor off, a FluidSynth WAV download with TimGM6mb matched an independent Node render of the same track byte for byte. |
+| Levels | `scripts/measure-card-levels.mjs` (Warcraft II's first track, 20 s, 48 kHz) measured FluidSynth 10.5 to 12.5 LU below TinySoundFont on the same SoundFont. With the trims in `docs/card-loudness.json`, the four SoundFont and engine pairs played within 0.05 LU of the SB16 OPL3 reference. |
+
 ## 0.4.0 (not released)
 
 VERIFIED: this tree was tested on 2026-11-25 on macOS arm64 (Apple M5 Max) with Node 24.22.1, Bun 1.4.3 and Playwright's Chromium 141.0.7390.37. The profile rows come from the unit runs of the same day, on the same machine, recorded in `../defuss-midi-synth.wt/<unit>/tmp/unit-report.md`; the private assets they used (wavesets, patches) are not in this tree. These results describe this environment and these inputs.
@@ -11,7 +36,7 @@ VERIFIED: this tree was tested on 2026-11-25 on macOS arm64 (Apple M5 Max) with 
 | Coverage | `make coverage`: V8 reported 98.05% lines and 90.97% branches across the 18 shared modules (2026-11-25), the seven profile modules among them (`profiles`, `profile-assets`, `profile-clock`, `profile-presets`, `profile-store`, `profile-voices`, `fm-banks`). This excludes the browser facade, the worklet and the C code. |
 | Browser | Chromium played all five sound cards and their variants. The gallery requested no banks or cores on page load. A second page switched between all variants with downloads of the 14 cached files blocked. The gallery showed all five covers in one row at 1280 and 768 pixels, and rows of three and two at 390 pixels. |
 | Gallery base gains | `node scripts/measure-card-levels.mjs` measures the first 20 seconds of the Warcraft II intro in stereo at 48 kHz with FM bank 18. It reports integrated LUFS and true peak for each configured base trim, using SB16 OPL3 as the reference. The browser test checks the selected variant trim during playback and in a downloaded WAV. |
-| Compressor Auto level | FFmpeg measured integrated loudness on 20-second stereo WAV exports across all nine gallery variants using the current trims. The first 20 seconds of Warcraft II’s “Human 3” spanned 3.39 LU with the compressor bypassed and 0.20 LU with the default preset. The intro spanned 3.20 LU bypassed and 0.15 LU enabled. See `output/leveler-verification.json`. |
+| Compressor Auto level | FFmpeg measured integrated loudness on 20-second stereo WAV exports across all nine gallery variants using the current trims. The first 20 seconds of Warcraft II's "Human 3" spanned 3.39 LU with the compressor bypassed and 0.20 LU with the default preset. The intro spanned 3.20 LU bypassed and 0.15 LU enabled. See `output/leveler-verification.json`. |
 | Gravis stereo | Nine patches in the gallery's 1 MiB bank were measured at MIDI pan 0, 64 and 127. At center, piano, guitar, trumpet, flute and kick had equal left and right RMS levels. Strings were 9.12 dB louder on the left and violin was 3.50 dB louder on the right. At 0:20–0:40 on Warcraft II's "Human 3", the left channel was 1.71 dB louder. See `output/gus-channel-balance.json`. |
 | Package consumption | The installed tarball renders in Node and Bun on the five player cards, including both SB16 chips and all three PCI ECW variants. AWE uses separately supplied cores. |
 | Module identity | The SHA-256 of every profile module in `vendor/runtime/profiles/` and `profile-assets/local-builds/` equals the build its unit tested. |
@@ -67,7 +92,7 @@ VERIFIED: the release was built and tested on macOS arm64 (Apple M5 Max) with No
 | Engine switch and rate | A playing file keeps its position across switches and sounds on the new engine; at rate 2 a 0.5 s file ends after 0.25 s, at 0.5 the clock runs at half speed. |
 | Block invariance | Identical PCM (SHA-256) for one 240,000-frame render and for blocks of 64 to 4096 frames, on both engines. At blocks of 1, 31, 127 and 257 frames, onsets stay at their frames. |
 | Files | SMF formats 0 and 1 with tempo maps, SMPTE division, GM resets in files, RMI and MUS give the specified times. Seeking replays program changes before the target. Malformed, truncated and format 2 files are rejected. |
-| Music index | The original 35 albums and 1,016 tracks precede the archive’s 276 albums and 6,475 tracks. Each archive folder appears once. Durations match the parsed files, referenced covers exist, and FM bank names match `banks.ini`. |
+| Music index | The original 35 albums and 1,016 tracks precede the archive's 276 albums and 6,475 tracks. Each archive folder appears once. Durations match the parsed files, referenced covers exist, and FM bank names match `banks.ini`. |
 | Coverage | V8 reported 97.02% lines and 87.70% branches across assets, brotli, engine, gm, midifile, offline, parser, queue, session, types and voices. This excludes the browser facade, the worklet and the C code; the browser-only XMLHttpRequest download runs in the e2e test. |
 | Brotli | Every compressed bank decompresses to its source's bytes (TimGM6mb 61 ms, the 135 MB SoundFont 1.46 s under Node.js); compressed and plain SoundFonts and WOPL banks give identical presets and PCM; bytes that are neither keep the loaded SoundFont. The stepwise decoder gives defuss-brotli's bytes, reports its progress to the end and rejects truncated input and output beyond its limit; `onProgress` heard the SoundFont's download, then its decompression. |
 | Package consumption | The installed tarball renders in Node and Bun on the five player cards, including both SB16 chips and all three PCI ECW variants. AWE uses separately supplied cores. |

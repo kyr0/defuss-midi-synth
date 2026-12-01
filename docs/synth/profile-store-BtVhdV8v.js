@@ -111,6 +111,12 @@ function selectEngine(engine, profile) {
   return profile ?? engine;
 }
 
+function isSoundFontEngine(kind) {
+  return kind === "soundfont" || kind === "fluidsynth";
+}
+function checkSoundFontEngine(kind) {
+  if (!isSoundFontEngine(kind)) throw new RangeError("Expected a SoundFont engine");
+}
 const OP = {
   noteOn: 0,
   noteOff: 1,
@@ -151,7 +157,7 @@ function normalizeOptions(options = {}) {
   };
 }
 function engineKind(kind) {
-  if (kind !== "fm" && !isSynthProfile(kind)) throw new RangeError("Unknown synthesizer engine");
+  if (kind !== "fm" && kind !== "fluidsynth" && !isSynthProfile(kind)) throw new RangeError("Unknown synthesizer engine");
   return kind;
 }
 function isSysEx(bytes, offset = 0, length = bytes.length - offset) {
@@ -204,6 +210,7 @@ function inputBytes(data, max, label) {
 }
 
 const WASM_ASSET = "assets/midi-synth.wasm";
+const FLUID_WASM_ASSET = "assets/fluidsynth.wasm";
 const FM_WASM_ASSET = "assets/fm-synth.wasm";
 const SOUNDFONT_ASSET = "assets/TimGM6mb.sf2.br";
 const BROTLI_WASM_ASSET = "assets/brotli-decompressor.wasm";
@@ -618,54 +625,10 @@ class NativeProfileVoices {
     }
   }
 }
-function instantiateProfile(module) {
-  let memory;
-  const data = () => {
-    if (!memory) throw new Error("Native profile must be a reactor without a start function");
-    return new DataView(memory.buffer);
-  };
-  const wasi = {
-    proc_exit: (code) => {
-      throw new Error(`Native profile exited (${code})`);
-    },
-    environ_sizes_get: (count, size) => {
-      const d = data();
-      d.setUint32(count, 0, true);
-      d.setUint32(size, 0, true);
-      return 0;
-    },
-    environ_get: () => 0,
-    fd_close: () => 8,
-    // EBADF: no host file descriptors
-    fd_seek: () => 70,
-    // ESPIPE
-    fd_write: (fd, iovs, count, written) => {
-      if (fd !== 1 && fd !== 2) return 8;
-      const d = data();
-      let total = 0;
-      if (count < 0 || count > 4096 || iovs < 0 || iovs + 8 * count > d.byteLength || written < 0 || written + 4 > d.byteLength) return 21;
-      for (let i = 0; i < count; i++) {
-        const p = d.getUint32(iovs + 8 * i, true), n = d.getUint32(iovs + 8 * i + 4, true);
-        if (p + n > d.byteLength || total + n > 4294967295) return 21;
-        total += n;
-      }
-      d.setUint32(written, total, true);
-      return 0;
-    }
-  };
-  const imports = { env: { emscripten_notify_memory_growth: () => void 0 }, wasi_snapshot_preview1: wasi };
-  for (const entry of WebAssembly.Module.imports(module)) {
-    const ns = imports[entry.module];
-    if (entry.kind !== "function" || !ns || !Object.hasOwn(ns, entry.name)) throw new Error(`Unsupported profile import ${entry.module}.${entry.name}`);
-  }
-  const instance = new WebAssembly.Instance(module, imports);
-  if (!(instance.exports.memory instanceof WebAssembly.Memory)) throw new Error("Profile exports no memory");
-  memory = instance.exports.memory;
-  return instance;
-}
 
 const MAX_PROFILE_WASM_BYTES = 64 * 1024 * 1024;
 function moduleKey(kind) {
+  if (kind === "fluidsynth") return FLUID_WASM_ASSET;
   return kind === "fm" || kind === "sb16-opl3" ? FM_WASM_ASSET : kind === "soundfont" ? WASM_ASSET : `assets/profiles/${kind}.wasm`;
 }
 async function bytes$1(source, base, limit, timeout, progress, read = readBytes) {
@@ -954,4 +917,4 @@ async function openProfileStore(name = "defuss-midi-synth") {
   return createProfileStore(await createDirectoryStorage(root));
 }
 
-export { isResetMessage as A, MAX_SOUNDFONT_BYTES as B, masterVolume as C, FM_BANKS as D, OP as E, FM_WASM_ASSET as F, GM_PROGRAMS as G, OP_COUNT as H, isSysEx as I, instantiateProfile as J, MidiStream as M, NativeProfileVoices as N, OPERAND_MAX as O, PROFILE_DESCRIPTORS as P, SOUNDFONT_ASSET as S, WASM_ASSET as W, isNativeProfile as a, nativePart as b, soundFontBytes as c, isSynthProfile as d, engineKind as e, finite as f, bankBytes as g, inputBytes as h, integer as i, MAX_SONG_BYTES as j, MidiParser as k, SYNTH_PROFILES as l, moduleKey as m, normalizeOptions as n, createProfileStore as o, packEvent as p, isReset as q, readBytes as r, selectEngine as s, openProfileStore as t, dataBytes as u, MIDI_RESET as v, withProfileSources as w, packMessage as x, SYSEX_MAX as y, MAX_BANK_BYTES as z };
+export { SYSEX_MAX as A, MAX_BANK_BYTES as B, isResetMessage as C, masterVolume as D, MAX_SOUNDFONT_BYTES as E, FM_BANKS as F, GM_PROGRAMS as G, OP as H, OP_COUNT as I, isSysEx as J, MidiStream as M, NativeProfileVoices as N, OPERAND_MAX as O, PROFILE_DESCRIPTORS as P, SOUNDFONT_ASSET as S, isNativeProfile as a, nativePart as b, isSoundFontEngine as c, soundFontBytes as d, isSynthProfile as e, finite as f, checkSoundFontEngine as g, engineKind as h, integer as i, bankBytes as j, inputBytes as k, MAX_SONG_BYTES as l, moduleKey as m, normalizeOptions as n, MidiParser as o, packEvent as p, SYNTH_PROFILES as q, readBytes as r, selectEngine as s, createProfileStore as t, isReset as u, openProfileStore as v, withProfileSources as w, dataBytes as x, MIDI_RESET as y, packMessage as z };

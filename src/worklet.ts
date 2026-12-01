@@ -3,8 +3,9 @@ import { NativeProfileVoices, instantiateProfile } from './profile-voices.ts';
 import type { Voices } from './voices.ts';
 import { Engine, SYNTH_IMPORTS } from './engine.ts';
 import { RenderSession } from './session.ts';
-import { normalizeOptions, type EngineKind, type EngineOptions, type MidiLoadOptions, type PackedEvent } from './types.ts';
-import { FmVoices, SoundFontVoices } from './voices.ts';
+import { normalizeOptions, type EngineKind, type EngineOptions, type MidiLoadOptions, type SoundFontEngine, type PackedEvent } from './types.ts';
+import { instantiateReactor } from './reactor.ts';
+import { FluidSynthVoices, FmVoices, SoundFontVoices } from './voices.ts';
 
 interface ProcessorOptions { processorOptions: { part: EnginePart; settings: EngineOptions; capacity: number } }
 interface Request { id: number; method: string; args: unknown[] }
@@ -44,6 +45,10 @@ class MidiProcessor extends AudioWorkletProcessor {
     // A later FM engine starts on the bank the loaded ones play (Engine.fmBank).
     const fmBank = this.session?.engine.fmBank() ?? this.settings.fmBank;
     if ('assets' in part) return new NativeProfileVoices(part.kind, instantiateProfile(module), new Uint8Array(part.assets), this.settings.sampleRate, fmBank);
+    if (part.kind === 'fluidsynth') {
+      if (!part.soundfont) throw new Error('FluidSynth needs a SoundFont');
+      return new FluidSynthVoices(instantiateReactor(module, part.kind), new Uint8Array(part.soundfont), this.settings);
+    }
     const instance = new WebAssembly.Instance(module, SYNTH_IMPORTS);
     if (part.kind === 'fm' || part.kind === 'sb16-opl3') return new FmVoices(instance, { ...this.settings, fmBank }, part.kind);
     if (!part.soundfont) throw new Error('The soundfont engine needs a SoundFont');
@@ -68,7 +73,7 @@ class MidiProcessor extends AudioWorkletProcessor {
         case 'clear': s.clear(); break;
         case 'panic': s.clear(); e.panic(); break;
         case 'useEngine': s.clear(); e.use(a[0] as EngineKind); result = e.info(); break;
-        case 'loadSoundFont': s.clear(); e.loadSoundFont(a[0] as Uint8Array); result = e.info(); break;
+        case 'loadSoundFont': s.loadSoundFont(a[0] as Uint8Array, a[1] as SoundFontEngine); result = e.info(); break;
         case 'setFmBank': e.setFmBank(a[0] as number); result = e.info(); break;
         case 'loadFmBank': e.loadFmBank(a[0] as Uint8Array); result = e.info(); break;
         case 'loadMidi': s.clear(); result = e.loadMidi(a[0] as Uint8Array, a[1] as MidiLoadOptions); break;

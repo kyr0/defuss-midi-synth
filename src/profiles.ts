@@ -1,3 +1,4 @@
+import type { EngineKind } from './types.ts';
 /** Stable hardware model identifiers. 'fm' remains a legacy multi-chip OPL3 engine. VERIFIED: tests/profiles.test.ts
  *  checks the unique ids and that prototype keys such as '__proto__' are no profile. */
 export const SYNTH_PROFILES = ['soundfont', 'sb16-opl3', 'sb16-cqm', 'awe32', 'awe64', 'sb-pci128', 'gus-gf1'] as const;
@@ -54,7 +55,7 @@ export function withProfileSources(map: ProfileSourceMap | undefined, profile: S
   return { ...map, [profile]: { ...map?.[profile], ...sources } };
 }
 /** Prevent contradictory legacy/profile selection instead of silently choosing one. */
-export function selectEngine(engine: SynthProfile | 'fm' | undefined, profile: SynthProfile | undefined): SynthProfile | 'fm' | undefined {
+export function selectEngine(engine: EngineKind | undefined, profile: SynthProfile | undefined): EngineKind | undefined {
   if (profile !== undefined && !isSynthProfile(profile)) throw new RangeError('Unknown synth profile');
   if (engine !== undefined && profile !== undefined && engine !== profile) throw new RangeError('engine and profile disagree');
   return profile ?? engine;

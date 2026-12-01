@@ -24,6 +24,12 @@
 .sound-card .toggle-group { display: flex; flex-wrap: wrap; width: fit-content; height: auto; margin-top: .45rem; }
 .sound-card .toggle { height: auto; min-height: 1.7rem; padding: .15rem .45rem; font-size: .92rem; }
 .sound-card .toggle[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+/* The SoundFont row under the cards: a SoundFont and the engine that plays it; the engine reads "Select engine" while a card plays. */
+.sf2-player { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: 1.2rem; }
+.sf2-player h3 { margin: 0 .5rem 0 0; font-size: .78rem; color: var(--dos-yellow); }
+.sf2-player label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-width: 100%; }
+.sf2-player .select { width: auto; min-width: 10rem; max-width: 100%; }
+.sf2-player[aria-busy="true"] { opacity: .7; }
 #card-status { margin: .7rem 0 0; color: var(--dos-yellow); }
 #card-status:empty { display: none; }
 .release { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: clamp(1.2rem, 3.5vw, 2.4rem); align-items: start; }

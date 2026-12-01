@@ -1,9 +1,9 @@
 import { FM_BANK_NAMES } from './fm-banks.ts';
 import { parseSong, type Song } from './midifile.ts';
 import { MIDI_RESET } from './parser.ts';
-import { engineKind, finite, FM_BANKS, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OP, type EngineKind, type EngineOptions, type PlaybackInfo, type SynthInfo, type MidiLoadOptions } from './types.ts';
+import { engineKind, finite, FM_BANKS, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OP, type EngineKind, type EngineOptions, type SoundFontEngine, type PlaybackInfo, type SynthInfo, type MidiLoadOptions } from './types.ts';
 import { NativeProfileVoices } from './profile-voices.ts';
-import { FmVoices, RENDER_BLOCK, SoundFontVoices, type Voices } from './voices.ts';
+import { FluidSynthVoices, FmVoices, RENDER_BLOCK, SoundFontVoices, type Voices } from './voices.ts';
 
 export { SYNTH_IMPORTS, RENDER_BLOCK, SOUNDFONT_ENGINE, FM_ENGINE } from './voices.ts';
 const CHANNELS = 16;
@@ -18,7 +18,6 @@ export class Engine {
   readonly options: Required<EngineOptions>;
   readonly maxFrames = RENDER_BLOCK;
   private active: Voices | null;
-  private soundfont: SoundFontVoices | null = null;
   private readonly loaded = new Map<EngineKind, Voices>();
   private get fm(): FmVoices | null {
     if (this.active instanceof FmVoices) return this.active;
@@ -67,7 +66,6 @@ export class Engine {
   }
   private attach(voices: Voices): void {
     this.loaded.set(voices.kind, voices);
-    if (voices instanceof SoundFontVoices) this.soundfont = voices;
   }
   private ensure(): Voices {
     if (!this.active) throw new Error('Synth is disposed');
@@ -78,7 +76,7 @@ export class Engine {
     const engines = [...this.loaded.keys()].sort((a, b) => (a === 'soundfont' ? -2 : a === 'fm' ? -1 : 0) - (b === 'soundfont' ? -2 : b === 'fm' ? -1 : 0));
     // On the CQM the FM information is its own bank, one chip and the embedded banks' names.
     const fm = v instanceof NativeProfileVoices && v.kind === 'sb16-cqm' ? { banks: [...FM_BANK_NAMES], bank: v.bank, chips: 1 } : this.fm?.info();
-    return { engine: v.name, kind: v.kind, ...(v.kind === 'fm' ? {} : { profile: v.kind }), engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...(fm ? { fm } : {}) };
+    return { engine: v.name, kind: v.kind, ...(v.kind === 'fm' || v.kind === 'fluidsynth' ? {} : { profile: v.kind }), engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...(fm ? { fm } : {}) };
   }
   /** The engines loaded so far. */
   has(kind: EngineKind): boolean { return this.loaded.has(kind); }
@@ -119,13 +117,17 @@ export class Engine {
     this.active = next;
     this.restore();
   }
-  /** Replaces the SoundFont engine's SoundFont; a rejected one leaves the loaded SoundFont in place. Stops file
-   *  playback first when that engine plays. */
-  loadSoundFont(data: Uint8Array): void {
+  /** Replaces kind's SoundFont; a rejected one leaves the loaded SoundFont in place. When kind plays, file playback
+   *  stops: TinySoundFont stops first, as before, while FluidSynth stops only after a successful load, because its
+   *  bridge installs a new font only on success and a rejected file then leaves the song playing. */
+  loadSoundFont(data: Uint8Array, kind: SoundFontEngine = 'soundfont'): void {
     this.ensure();
-    if (!this.soundfont) throw new Error('The soundfont engine is not loaded');
-    if (this.active === this.soundfont) this.stop();
-    this.soundfont.load(data);
+    const voices = this.loaded.get(kind);
+    if (!(voices instanceof SoundFontVoices || voices instanceof FluidSynthVoices)) throw new Error(`The ${kind} engine is not loaded`);
+    const playing = this.active === voices;
+    if (playing && kind === 'soundfont') this.stop();
+    voices.load(data);
+    if (playing && kind === 'fluidsynth') this.stop();
   }
   /** Selects the embedded bank (banks.ini's number) of every loaded FM engine: 'fm', 'sb16-opl3' and the 'sb16-cqm'
    *  profile (a new pack for its core); a file keeps playing with its state replayed. */
@@ -275,8 +277,13 @@ export class Engine {
       v.message(0xb0 | channel, controller, 0);
     }
   }
-  /** Sustain off and All Sound Off (120) on every channel: voices end at once. */
-  private silence(): void { this.controlAll(120); this.held.fill(0); }
+  /** Sustain off and All Sound Off (120) on every channel: voices end at once. FluidSynth also drops its reverb and
+   *  chorus tails, which outlive All Sound Off. */
+  private silence(): void {
+    this.controlAll(120);
+    if (this.active instanceof FluidSynthVoices) this.active.silence();
+    this.held.fill(0);
+  }
   /** Sustain off and All Notes Off (123) on every channel: voices release. */
   private notesOff(): void { this.controlAll(123); this.held.fill(0); }
   /** The file reached its end: start again when looping, else end with the notes released. */
@@ -316,7 +323,7 @@ export class Engine {
   close(): void {
     for (const voice of this.loaded.values()) voice.close();
     this.loaded.clear();
-    this.active = null; this.soundfont = null; this.song = null;
+    this.active = null; this.song = null;
   }
 }
 

@@ -47,9 +47,12 @@ status: ## Check this project's demo server
 	python3 scripts/service.py status
 log: ## Show recent server logs (N=80 default)
 	@tail -n $(or $(N),80) var/log/server.stdout var/log/server.stderr
-wasm: ## Rebuild both engines from native/ with emcc on PATH and check the OPL3 block renderer
+.PHONY: wasm-fluidsynth
+wasm-fluidsynth: ## Rebuild and validate FluidSynth with Emscripten 4.0.10
+	bash scripts/build-fluidsynth.sh
+wasm: ## Rebuild bundled engines from native/ with emcc on PATH and check the OPL3 block renderer
 	bash scripts/rebuild-wasm.sh
-wasm-docker: ## Rebuild both engines with the Emscripten 4.0.10 container
+wasm-docker: ## Rebuild bundled engines with the Emscripten 4.0.10 container
 	docker run --rm -u "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" -w /src emscripten/emsdk:4.0.10 bash scripts/rebuild-wasm.sh
 vae: ## Run the pinned defuss-vae gate
 	bash scripts/vae.sh gate --session defuss-midi-synth

@@ -12,3 +12,5 @@ for (const [file, prefix, iface] of [['midi-synth.wasm', 'synth_', 'SoundFontExp
   if (unknown.length || missing.length || called.length < 5) throw new Error(`${file}: unknown imports ${unknown}, missing exports ${missing}`);
   console.log(`${file}: ${exports.size} exports, imports ${imports.join(', ')}`);
 }
+
+await import('./check-fluidsynth.mjs');

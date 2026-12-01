@@ -9,14 +9,11 @@ function baseTrimDb(id) {
   if (!Number.isFinite(value)) throw new Error(`card-loudness.json: baseTrimDb.${id} must be a number`);
   return value;
 }
-export const pciSoundFontLabel = '2 MB SF';
 const ecwVariant = size => ({ label: `${size} MB ECW`, kind: 'sb-pci128', file: `sb128_EAPCI${size}M.ECW` });
 // Gain trims in dB, measured against SB16 OPL3 with scripts/measure-card-levels.mjs.
 export const cards = [
   { id: 'sb128', name: 'SoundBlaster 128', variants: [
-    ecwVariant(2),
-    { label: pciSoundFontLabel, kind: 'soundfont', file: 'pci128.sf2', hidden: true },
-    ecwVariant(4),
+    ecwVariant(2), ecwVariant(4),
     ecwVariant(8),
   ] },
   { id: 'sb16', name: 'SoundBlaster 16', variants: [
@@ -32,6 +29,25 @@ export const cards = [
   })),
 }));
 
+/** The SF2 files the two SoundFont engines play: the Sound Blaster PCI 128's own SoundFont, served beside the cards and
+ *  cached like their banks, and the package's open TimGM6mb (GPL-2.0), as a URL relative to the synthesizer's baseUrl. */
+export const SF2_ENGINES = ['soundfont', 'fluidsynth'];
+export const soundFonts = [
+  { id: 'pci128.sf2', name: 'PCI 128 SF2 (2 MB)', label: 'Sound Blaster PCI 128 · 2 MB SF2', file: 'pci128.sf2' },
+  { id: 'TimGM6mb', name: 'TimGM6mb', label: 'TimGM6mb · open General MIDI SF2', source: 'assets/TimGM6mb.sf2.br' },
+];
+/** The gain trim of a SoundFont on an engine, keyed engine:font in card-loudness.json. */
+export const soundFontTrimDb = (engine, font) => baseTrimDb(`${engine}:${font}`);
+for (const engine of SF2_ENGINES) for (const font of soundFonts) soundFontTrimDb(engine, font.id);
+/** What useSoundFont takes for the SoundFont with id: the checked bytes of a card file, or the bundled file's URL. */
+export async function soundFontSource(id, progress, warn) {
+  const font = soundFonts.find(f => f.id === id);
+  if (!font) throw new Error(`Unknown SoundFont ${id}`);
+  if (font.source) return font.source;
+  const packs = await json('packs.json');
+  return cardFile(new URL(font.file, base), packs[font.file].sha256, progress, warn);
+}
+
 async function json(file) {
   const response = await fetch(new URL(file, import.meta.url));
   if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`);
@@ -41,7 +57,7 @@ const galleryPriority = { sb128: 0, sb16: 1 };
 export async function soundCards() {
   const [packs, devices] = await Promise.all([json('packs.json'), json('devices.json')]);
   return cards.map(card => {
-    const variants = card.variants.filter(v => !v.hidden).map(v => {
+    const variants = card.variants.map(v => {
       const entry = v.file ? packs[v.file.replace(/^sb128_/, '')] : devices[v.kind];
       return { ...v, year: Number(entry.year), hash: entry.sha256 };
     });
@@ -58,7 +74,6 @@ export async function cardSources(variant, progress, warn) {
   return variantSources(variant, bytes);
 }
 export function variantSources({ kind, wasm }, bytes) {
-  if (kind === 'soundfont') return { soundfont: bytes };
   const assets = kind === 'sb-pci128' ? dspack(PROFILE_DESCRIPTORS[kind].id, [[32, bytes]]) : bytes;
   return wasm ? { assets, wasm: new URL(wasm, base) } : { assets };
 }

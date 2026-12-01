@@ -1,12 +1,13 @@
 import { MidiSynth } from './synth/index.js';
-import { coreReader, pciSoundFontLabel } from './sound-cards.js';
+import { coreReader } from './sound-cards.js';
 import { createPlayer } from './player.js';
 import { createFx, fxSettings } from './fx.js';
 import { meterOutput } from './audio-meter.js';
 import { createProgress } from './progress.js';
 import { renderWav, save } from './render.js';
 const $ = id => document.getElementById(id);
-let synth, starting, analyser, waveform, fontSource, customFont = false, customBank, player;
+// fontSource and fontName: the SoundFont the SF2 engine plays, TimGM6mb until a choice; a custom one is the user's file.
+let synth, starting, analyser, waveform, fontSource, fontName = 'TimGM6mb', customFont = false, userFont, customBank, player;
 let cardGain = 1, fx, master;
 function updateFx() {
   $('fx-auto-level').disabled = !$('fx-compressor').checked;
@@ -19,7 +20,7 @@ function applyOutputGain() {
   if (synth) synth.output.gain.setTargetAtTime(cardGain, master.context.currentTime, 0.01);
   master.gain.setTargetAtTime(Number($('gain').value) / 100, master.context.currentTime, 0.01);
 }
-const soundFontName = () => customFont ? 'Your SoundFont file' : pciSoundFontLabel;
+const soundFontName = () => customFont ? 'Your SoundFont file' : fontName;
 const progress = createProgress($('load-progress'));
 function storageWarning(reason) { $('card-status').textContent = `Browser cache unavailable: ${reason}`; }
 const readWasm = coreReader(progress, storageWarning);
@@ -51,7 +52,8 @@ const FM_KINDS = ['fm', 'sb16-opl3', 'sb16-cqm'];
 function showEngine(info) {
   $('engine-label').textContent = FM_KINDS.includes(info.kind)
     ? `LIBADLMIDI / NUKED ${info.kind === 'sb16-cqm' ? 'CQM' : 'OPL3'} · ${info.fm.bank < 0 ? 'WOPL FILE' : `BANK ${info.fm.bank}`}`
-    : info.kind === 'soundfont' ? `TINYSOUNDFONT / ${customFont ? 'YOUR SOUNDFONT' : pciSoundFontLabel}` : info.engine.toUpperCase();
+    : info.kind === 'soundfont' || info.kind === 'fluidsynth'
+      ? `${info.kind === 'fluidsynth' ? 'FLUIDSYNTH' : 'TINYSOUNDFONT'} / ${customFont ? 'YOUR SOUNDFONT' : fontName.toUpperCase()}` : info.engine.toUpperCase();
 }
 async function applyPreset() {
   releaseKeys();
@@ -121,8 +123,8 @@ function startAudio(initial) {
 }
 player = await createPlayer({
   startAudio, startOutput, readWasm,
-  soundFontName,
-  cardFont(bytes) { fontSource = bytes; customFont = false; },
+  soundFontName, userFont: () => userFont,
+  useFont(source, name) { fontSource = source; customFont = name === undefined; if (name !== undefined) fontName = name; },
   storageWarning,
   sound,
   progress,
@@ -310,7 +312,7 @@ $('file').onchange = run(async () => {
   const [data] = await Promise.all([reading, audio]);
   if (name.endsWith('.sf2')) {
     message('Loading SoundFont…');
-    const info = startedWithFont ? synth.info : await synth.useSoundFont(data); fontSource = data; customFont = true;
+    const info = startedWithFont ? synth.info : await synth.useSoundFont(data, synth.info.kind === 'fluidsynth' ? 'fluidsynth' : 'soundfont'); fontSource = userFont = data; customFont = true;
     listBanks(info); showEngine(info); player.engineShown(synth); await applyPreset(); message(`SoundFont loaded: ${info.presets.length} presets.`);
   } else if (name.endsWith('.wopl')) {
     message('Loading FM bank…');

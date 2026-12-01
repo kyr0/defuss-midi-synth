@@ -1,38 +1,9 @@
-/** Stable hardware model identifiers. 'fm' remains a legacy multi-chip OPL3 engine. VERIFIED: tests/profiles.test.ts
- *  checks the unique ids and that prototype keys such as '__proto__' are no profile. */
-declare const SYNTH_PROFILES: readonly ["soundfont", "sb16-opl3", "sb16-cqm", "awe32", "awe64", "sb-pci128", "gus-gf1"];
-type SynthProfile = typeof SYNTH_PROFILES[number];
-type NativeProfile = Exclude<SynthProfile, 'soundfont' | 'sb16-opl3'>;
-/** A native profile's module or pack: a URL (relative to baseUrl) or its bytes. */
-type ProfileSource = string | URL | Uint8Array | ArrayBuffer;
-/** Override a native profile's module or its DSPK instrument pack (native/profiles/profile_pack.h). */
-interface ProfileSources {
-    wasm?: ProfileSource;
-    assets?: ProfileSource;
-}
-/** The sources of each native profile, as profileSources and useProfile take them. */
-type ProfileSourceMap = Partial<Record<NativeProfile, ProfileSources>>;
-/** Whether the package ships the profile's core: 'bundled' cores are in dist/assets/profiles (or built in), the others
- *  must be built (scripts/build-native-profiles.py) and supplied as profileSources[id].wasm. */
-type ProfileAvailability = 'bundled' | 'build-required' | 'local-build-required';
-/** What the user supplies as profileSources[id].assets: 'none', an 'optional' bank, or 'required' private assets
- *  (ROMs, a waveset, a patch set), without which the profile rejects. A profile plays without user assets exactly when
- *  its core is bundled and userAssets is not 'required'. */
-type ProfileUserAssets = 'none' | 'optional' | 'required';
-interface ProfileDescriptor {
-    readonly id: number;
-    readonly label: string;
-    readonly technology: string;
-    readonly availability: ProfileAvailability;
-    readonly userAssets: ProfileUserAssets;
-    readonly maxVoices: number;
-}
-/** Each profile's model id (profile_model), label, core, whether the package ships its core, and whether it needs the
- *  user's files: a page offers as playable only what is bundled and needs no 'required' assets. */
-declare const PROFILE_DESCRIPTORS: Readonly<Record<SynthProfile, ProfileDescriptor>>;
-
-/** The two synthesizers: TinySoundFont with a General MIDI SoundFont, or libADLMIDI on emulated OPL3 FM chips. */
-type EngineKind = SynthProfile | 'fm';
+/** The engines that play SF2 files: TinySoundFont ('soundfont', also a profile) and FluidSynth. Each keeps its own
+ *  SoundFont, so useSoundFont and loadSoundFont name the one they change. */
+type SoundFontEngine = 'soundfont' | 'fluidsynth';
+/** Every engine: the profiles, the legacy multi-chip FM engine and FluidSynth. FluidSynth is no profile, because no
+ *  card is modelled by it; info.profile stays unset for it. */
+type EngineKind = SynthProfile | 'fm' | 'fluidsynth';
 interface EngineOptions {
     sampleRate?: number;
     /** SoundFont engine: voices preallocated; beyond them a new note steals the voice furthest into its release. */
@@ -164,6 +135,39 @@ interface RenderStats {
     lateEvents: number;
 }
 
+/** Stable hardware model identifiers. 'fm' remains a legacy multi-chip OPL3 engine. VERIFIED: tests/profiles.test.ts
+ *  checks the unique ids and that prototype keys such as '__proto__' are no profile. */
+declare const SYNTH_PROFILES: readonly ["soundfont", "sb16-opl3", "sb16-cqm", "awe32", "awe64", "sb-pci128", "gus-gf1"];
+type SynthProfile = typeof SYNTH_PROFILES[number];
+type NativeProfile = Exclude<SynthProfile, 'soundfont' | 'sb16-opl3'>;
+/** A native profile's module or pack: a URL (relative to baseUrl) or its bytes. */
+type ProfileSource = string | URL | Uint8Array | ArrayBuffer;
+/** Override a native profile's module or its DSPK instrument pack (native/profiles/profile_pack.h). */
+interface ProfileSources {
+    wasm?: ProfileSource;
+    assets?: ProfileSource;
+}
+/** The sources of each native profile, as profileSources and useProfile take them. */
+type ProfileSourceMap = Partial<Record<NativeProfile, ProfileSources>>;
+/** Whether the package ships the profile's core: 'bundled' cores are in dist/assets/profiles (or built in), the others
+ *  must be built (scripts/build-native-profiles.py) and supplied as profileSources[id].wasm. */
+type ProfileAvailability = 'bundled' | 'build-required' | 'local-build-required';
+/** What the user supplies as profileSources[id].assets: 'none', an 'optional' bank, or 'required' private assets
+ *  (ROMs, a waveset, a patch set), without which the profile rejects. A profile plays without user assets exactly when
+ *  its core is bundled and userAssets is not 'required'. */
+type ProfileUserAssets = 'none' | 'optional' | 'required';
+interface ProfileDescriptor {
+    readonly id: number;
+    readonly label: string;
+    readonly technology: string;
+    readonly availability: ProfileAvailability;
+    readonly userAssets: ProfileUserAssets;
+    readonly maxVoices: number;
+}
+/** Each profile's model id (profile_model), label, core, whether the package ships its core, and whether it needs the
+ *  user's files: a page offers as playable only what is bundled and needs no 'required' assets. */
+declare const PROFILE_DESCRIPTORS: Readonly<Record<SynthProfile, ProfileDescriptor>>;
+
 /** A SoundFont 2 file, plain or Brotli-compressed: its bytes, or a URL resolved against the package's asset directory. */
 type SoundFontSource = string | URL | ArrayBuffer | Uint8Array;
 /** A WOPL bank file for the FM engine, plain or Brotli-compressed: its bytes, or a URL resolved against the package's
@@ -220,5 +224,5 @@ declare function createProfileStore(storage: ProfileStorage): ProfileStore;
  *  a file a worker's OPFS adapter held open. Rejects outside a browser with OPFS. */
 declare function openProfileStore(name?: string): Promise<ProfileStore>;
 
-export { PROFILE_DESCRIPTORS as i, SYNTH_PROFILES as q, createProfileStore as s, openProfileStore as t };
-export type { BankSource as B, EngineOptions as E, FmInfo as F, LoadProgress as L, MidiLoadOptions as M, ProfileSourceMap as P, RenderStats as R, SynthProfile as S, TimedEvent as T, SoundFontSource as a, ProgressListener as b, SynthInfo as c, ProfileSources as d, SynthEvent as e, EngineKind as f, PlaybackInfo as g, MidiMetadata as h, Preset as j, ProfileAvailability as k, ProfileDescriptor as l, ProfileStorage as m, ProfileStorageFile as n, ProfileStore as o, ProfileUserAssets as p, StoredProfileSources as r, PackedEvent as u };
+export { PROFILE_DESCRIPTORS as j, SYNTH_PROFILES as r, createProfileStore as t, openProfileStore as u };
+export type { BankSource as B, EngineOptions as E, FmInfo as F, LoadProgress as L, MidiLoadOptions as M, ProfileSourceMap as P, RenderStats as R, SynthProfile as S, TimedEvent as T, SoundFontSource as a, ProgressListener as b, SynthInfo as c, ProfileSources as d, SynthEvent as e, SoundFontEngine as f, EngineKind as g, PlaybackInfo as h, MidiMetadata as i, Preset as k, ProfileAvailability as l, ProfileDescriptor as m, ProfileStorage as n, ProfileStorageFile as o, ProfileStore as p, ProfileUserAssets as q, StoredProfileSources as s, PackedEvent as v };

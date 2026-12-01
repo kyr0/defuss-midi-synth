@@ -1,6 +1,6 @@
 {
   "name": "defuss-midi-synth",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "General MIDI and optional vintage hardware synthesis profiles for WebAssembly and AudioWorklet",
   "keywords": [
     "midi",
@@ -44,7 +44,15 @@
     "HARDWARE_PROFILES.md",
     "scripts/build-native-profiles.py",
     "scripts/build-vintage-wasm.py",
-    "vendor/sources/86box-cqm-141ae59c.tar.gz"
+    "vendor/sources/86box-cqm-141ae59c.tar.gz",
+    "scripts/build-fluidsynth.sh",
+    "scripts/check-fluidsynth.mjs",
+    "scripts/check-fluid-parity.py",
+    "scripts/fluidsynth-reference.c",
+    "vendor/sources/fluidsynth-2.6.3.tar.gz",
+    "vendor/sources/gcem-1.18.0.tar.gz",
+    "vendor/SHA256SUMS.json",
+    "upstream.lock.json"
   ],
   "scripts": {
     "build": "node scripts/build.mjs --prepare && pkgroll && node scripts/build.mjs --finish",

@@ -52,3 +52,9 @@ A reset (FFh, or the GM, GM2, GS or XG reset SysEx) makes a new player on a new 
 `pci128.c` parses an original ECLW waveset (bank and drum maps, instruments, layers, patches, sample headers and the signed 16-bit waveform) by Engelmann's ECW specification 1.5 and plays it at 22,050 Hz with up to 64 voices. Where the specification and ecw2sfz disagree with the wavesets' own data, the core follows the data; its header lists those decisions, and [../HARDWARE_PROFILES.md](../HARDWARE_PROFILES.md#sb-pci128) lists what they rest on.
 
 `gus.c` reads GF1PATCH110 patches by the Gravis SDK 2.10 layout and plays them through `gf1_mixer.h`, an adaptation of QEMU's GUSEMU32 mixer that keeps its MIT notice. Where GUSEMU32 differs from the SDK (ramp speed, linear pan, loop restart), the mixer follows the SDK. The native rate is the SDK's table, floor(617,400 / voices).
+
+## FluidSynth
+
+`fluidsynth/bridge.c` owns one synth and its SF2 bytes per WASM instance. A load constructs a candidate synth, installs its presets, then releases the previous synth. Its memory callbacks reject reads and seeks beyond the buffer. `fluidsynth/embedded.patch` sets C++17 for the integer conversion code and installs memory callbacks on the default SF2 loader. The synthesis and effects algorithms come from the pinned upstream tree.
+
+The standalone module imports a memory-growth notification and three WASI stdio functions. The host discards diagnostic writes, rejects file descriptor seeks and closes, and provides no filesystem, clock or threads. FluidSynth renders in 64-frame blocks. The bridge tracks partial blocks so a transport panic can discard queued PCM and clear the chorus and reverb while preserving programs.

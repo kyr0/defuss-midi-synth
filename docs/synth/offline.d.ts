@@ -1,5 +1,5 @@
-import { f as EngineKind, j as Preset, E as EngineOptions, c as SynthInfo, M as MidiLoadOptions, g as PlaybackInfo, u as PackedEvent, R as RenderStats, S as SynthProfile, P as ProfileSourceMap, a as SoundFontSource, b as ProgressListener, d as ProfileSources, B as BankSource, T as TimedEvent } from './profile-store-Ci50o3_k.js';
-export { F as FmInfo, L as LoadProgress, i as PROFILE_DESCRIPTORS, k as ProfileAvailability, l as ProfileDescriptor, m as ProfileStorage, n as ProfileStorageFile, o as ProfileStore, p as ProfileUserAssets, q as SYNTH_PROFILES, r as StoredProfileSources, e as SynthEvent, s as createProfileStore, t as openProfileStore } from './profile-store-Ci50o3_k.js';
+import { g as EngineKind, k as Preset, E as EngineOptions, c as SynthInfo, f as SoundFontEngine, M as MidiLoadOptions, h as PlaybackInfo, v as PackedEvent, R as RenderStats, S as SynthProfile, P as ProfileSourceMap, a as SoundFontSource, b as ProgressListener, d as ProfileSources, B as BankSource, T as TimedEvent } from './profile-store-DktSSLIo.js';
+export { F as FmInfo, L as LoadProgress, j as PROFILE_DESCRIPTORS, l as ProfileAvailability, m as ProfileDescriptor, n as ProfileStorage, o as ProfileStorageFile, p as ProfileStore, q as ProfileUserAssets, r as SYNTH_PROFILES, s as StoredProfileSources, e as SynthEvent, t as createProfileStore, u as openProfileStore } from './profile-store-DktSSLIo.js';
 
 /** A synthesizer the engine drives: complete MIDI channel messages in, planar Float32 PCM out. */
 interface Voices {
@@ -32,7 +32,6 @@ declare class Engine {
     readonly options: Required<EngineOptions>;
     readonly maxFrames = 128;
     private active;
-    private soundfont;
     private readonly loaded;
     private get fm();
     /** The loaded engines on libADLMIDI's banks: 'fm', 'sb16-opl3' and the 'sb16-cqm' profile, which setFmBank and
@@ -73,9 +72,10 @@ declare class Engine {
     /** Makes kind's engine play. The voices of the other one end; a loaded file keeps its position and plays on, with
      *  its controllers and programs up to the position replayed into the new engine and its held notes struck again. */
     use(kind: EngineKind): void;
-    /** Replaces the SoundFont engine's SoundFont; a rejected one leaves the loaded SoundFont in place. Stops file
-     *  playback first when that engine plays. */
-    loadSoundFont(data: Uint8Array): void;
+    /** Replaces kind's SoundFont; a rejected one leaves the loaded SoundFont in place. When kind plays, file playback
+     *  stops: TinySoundFont stops first, as before, while FluidSynth stops only after a successful load, because its
+     *  bridge installs a new font only on success and a rejected file then leaves the song playing. */
+    loadSoundFont(data: Uint8Array, kind?: SoundFontEngine): void;
     /** Selects the embedded bank (banks.ini's number) of every loaded FM engine: 'fm', 'sb16-opl3' and the 'sb16-cqm'
      *  profile (a new pack for its core); a file keeps playing with its state replayed. */
     setFmBank(bank: number): void;
@@ -128,7 +128,8 @@ declare class Engine {
     /** Called by the validated scheduler with scalar operands, avoiding event objects. */
     dispatch(op: number, a: number, b: number, c: number): void;
     private controlAll;
-    /** Sustain off and All Sound Off (120) on every channel: voices end at once. */
+    /** Sustain off and All Sound Off (120) on every channel: voices end at once. FluidSynth also drops its reverb and
+     *  chorus tails, which outlive All Sound Off. */
     private silence;
     /** Sustain off and All Notes Off (123) on every channel: voices release. */
     private notesOff;
@@ -190,6 +191,7 @@ declare class RenderSession {
     constructor(engine: Engine, capacity?: number);
     /** Adds a batch atomically; sysex events take their messages from payloads (packEvent). */
     schedule(events: readonly PackedEvent[], payloads?: readonly Uint8Array[]): void;
+    loadSoundFont(bytes: Uint8Array, kind?: SoundFontEngine): void;
     clear(): void;
     stats(): RenderStats;
     process(left: Float32Array, right: Float32Array, startFrame?: number): void;
@@ -233,9 +235,12 @@ declare class OfflineSynth {
     /** Makes kind's engine play, loading it first when needed; a loaded file plays on and scheduled events are cleared,
      *  as in the browser. */
     useEngine(kind: EngineKind): Promise<SynthInfo>;
-    /** Replaces the SoundFont engine's SoundFont with SF2 bytes or a URL relative to baseUrl, plain or Brotli-compressed;
-     *  scheduled events are cleared. Without the SoundFont engine it rejects before reading the file. */
-    loadSoundFont(source: SoundFontSource): Promise<SynthInfo>;
+    /** Replaces the SoundFont of kind's engine (TinySoundFont by default) with SF2 bytes or a URL relative to baseUrl,
+     *  plain or Brotli-compressed; scheduled events are cleared. Without that engine loaded it rejects before reading
+     *  the file. */
+    loadSoundFont(source: SoundFontSource, kind?: SoundFontEngine): Promise<SynthInfo>;
+    /** Installs an SF2 in the target engine and selects it, chasing the playing file. */
+    useSoundFont(source: SoundFontSource, kind?: SoundFontEngine): Promise<SynthInfo>;
     /** Selects the embedded bank (0 to 78, numbered as libADLMIDI's banks.ini) of every loaded FM engine: fm, sb16-opl3
      *  and sb16-cqm. */
     setFmBank(bank: number): SynthInfo;
@@ -262,5 +267,5 @@ declare class OfflineSynth {
 /** Encode signed 16-bit stereo RIFF/WAVE. Inputs remain untouched. */
 declare function encodeWav(pcm: StereoPcm): Uint8Array;
 
-export { BankSource, EngineKind, EngineOptions, MidiLoadOptions, OfflineSynth, PackedEvent, PlaybackInfo, Preset, ProfileSourceMap, ProfileSources, ProgressListener, RenderStats, SoundFontSource, SynthInfo, SynthProfile, TimedEvent, encodeWav };
+export { BankSource, EngineKind, EngineOptions, MidiLoadOptions, OfflineSynth, PackedEvent, PlaybackInfo, Preset, ProfileSourceMap, ProfileSources, ProgressListener, RenderStats, SoundFontEngine, SoundFontSource, SynthInfo, SynthProfile, TimedEvent, encodeWav };
 export type { OfflineOptions, StereoPcm };
