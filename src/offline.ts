@@ -8,6 +8,7 @@ export type { ProfileStore, ProfileStorage, ProfileStorageFile, StoredProfileSou
 export type { SynthProfile, ProfileSourceMap, ProfileSources, ProfileDescriptor, ProfileAvailability, ProfileUserAssets } from './profiles.ts';
 import { bankBytes, readBytes, SOUNDFONT_ASSET, soundFontBytes, type BankSource, type SoundFontSource } from './assets.ts';
 import { Engine, SYNTH_IMPORTS } from './engine.ts';
+import type { AmpEnvelope } from './amp.ts';
 import { MidiStream } from './parser.ts';
 import { RenderSession } from './session.ts';
 import { instantiateReactor } from './reactor.ts';
@@ -15,6 +16,7 @@ import { checkSoundFontEngine, engineKind, integer, normalizeOptions, packEvent,
 import { FluidSynthVoices, FmVoices, SoundFontVoices } from './voices.ts';
 export type { SoundFontEngine, EngineOptions, EngineKind, FmInfo, LoadProgress, ProgressListener, MidiLoadOptions, TimedEvent, PackedEvent, SynthEvent, SynthInfo, Preset, PlaybackInfo, RenderStats } from './types.ts';
 export type { SoundFontSource, BankSource } from './assets.ts';
+export type { AmpEnvelope } from './amp.ts';
 export interface StereoPcm { sampleRate: number; left: Float32Array; right: Float32Array }
 export interface OfflineOptions extends EngineOptions {
   profile?: SynthProfile;
@@ -144,6 +146,8 @@ export class OfflineSynth {
   /** Selects the embedded bank (0 to 78, numbered as libADLMIDI's banks.ini) of every loaded FM engine: fm, sb16-opl3
    *  and sb16-cqm. */
   setFmBank(bank: number): SynthInfo { this.engine.setFmBank(bank); return this.engine.info(); }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none; a RangeError names a field out of range. */
+  setAmpEnvelope(envelope: AmpEnvelope | null): void { this.engine.setAmp(envelope); }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl). */
   async loadFmBank(source: BankSource): Promise<SynthInfo> { this.engine.loadFmBank(await bankBytes(source, this.loader.base, undefined, this.loader.onProgress)); return this.engine.info(); }

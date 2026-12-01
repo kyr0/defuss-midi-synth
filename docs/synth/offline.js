@@ -1,5 +1,5 @@
-import { o as MidiParser, x as dataBytes, y as MIDI_RESET, z as packMessage, A as SYSEX_MAX, u as isReset, i as integer, k as inputBytes, B as MAX_BANK_BYTES, G as GM_PROGRAMS, C as isResetMessage, D as masterVolume, E as MAX_SOUNDFONT_BYTES, N as NativeProfileVoices, n as normalizeOptions, h as engineKind, F as FM_BANKS, l as MAX_SONG_BYTES, f as finite, H as OP, I as OP_COUNT, J as isSysEx, O as OPERAND_MAX, M as MidiStream, s as selectEngine, e as isSynthProfile, w as withProfileSources, g as checkSoundFontEngine, d as soundFontBytes, S as SOUNDFONT_ASSET, j as bankBytes, p as packEvent, r as readBytes, a as isNativeProfile, b as nativePart, m as moduleKey } from './profile-store-BtVhdV8v.js';
-export { P as PROFILE_DESCRIPTORS, q as SYNTH_PROFILES, t as createProfileStore, v as openProfileStore } from './profile-store-BtVhdV8v.js';
+import { q as MidiParser, y as dataBytes, z as MIDI_RESET, A as packMessage, B as SYSEX_MAX, v as isReset, i as integer, l as inputBytes, C as MAX_BANK_BYTES, G as GM_PROGRAMS, D as isResetMessage, E as masterVolume, F as MAX_SOUNDFONT_BYTES, N as NativeProfileVoices, H as NoteGate, n as normalizeOptions, h as engineKind, I as FM_BANKS, o as MAX_SONG_BYTES, f as finite, j as ampEnvelope, J as AmpStage, K as OP, L as OP_COUNT, Q as isSysEx, O as OPERAND_MAX, M as MidiStream, s as selectEngine, e as isSynthProfile, w as withProfileSources, g as checkSoundFontEngine, d as soundFontBytes, S as SOUNDFONT_ASSET, k as bankBytes, p as packEvent, r as readBytes, a as isNativeProfile, b as nativePart, m as moduleKey } from './profile-store-B-9vrgOL.js';
+export { P as PROFILE_DESCRIPTORS, t as SYNTH_PROFILES, u as createProfileStore, x as openProfileStore } from './profile-store-B-9vrgOL.js';
 
 function instantiateReactor(module, label = "profile") {
   let memory;
@@ -464,10 +464,26 @@ class HeapWriter {
     for (let i = 0; i < length; i++) heap[at + i] = bytes[offset + i];
   }
 }
+function soundFontVersion(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const id = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.byteLength < 12 || id(0) !== "RIFF" || id(8) !== "sfbk") return 0;
+  for (let at = 12; at + 8 <= bytes.byteLength; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) {
+    if (id(at) !== "LIST" || at + 12 > bytes.byteLength || id(at + 8) !== "INFO") continue;
+    const end = Math.min(bytes.byteLength, at + 8 + view.getUint32(at + 4, true));
+    for (let sub = at + 12; sub + 8 <= end; sub += 8 + view.getUint32(sub + 4, true) + (view.getUint32(sub + 4, true) & 1)) {
+      if (id(sub) === "ifil" && sub + 10 <= end) return view.getUint16(sub + 8, true);
+    }
+  }
+  return 0;
+}
 class Sf2Voices {
-  constructor(instance, soundfont, options, gainDb) {
+  /** sf3: whether the engine decodes SF3's Ogg Vorbis samples. A base parameter, because the constructor loads the
+   *  first SoundFont before a subclass's fields exist. */
+  constructor(instance, soundfont, options, gainDb, sf3 = false) {
     this.options = options;
     this.gainDb = gainDb;
+    this.sf3 = sf3;
     this.wasm = instance.exports;
     this.wasm._initialize?.();
     this.output = new PlanarOutput(this.wasm.memory, this.wasm.synth_render(0));
@@ -475,12 +491,14 @@ class Sf2Voices {
   }
   options;
   gainDb;
+  sf3;
   wasm;
   output;
   list = [];
   /** Replaces the SoundFont; a rejected one leaves the loaded SoundFont in place (synth_load parses it first). */
   load(data) {
     const w = this.wasm, bytes = inputBytes(data, MAX_SOUNDFONT_BYTES, "SoundFont length");
+    if (!this.sf3 && soundFontVersion(bytes) === 3) throw new Error("SF3 SoundFonts play on FluidSynth only");
     const at = w.synth_buffer(bytes.byteLength);
     if (!at) throw new Error("SoundFont buffer allocation failed");
     new Uint8Array(w.memory.buffer, at, bytes.byteLength).set(bytes);
@@ -546,7 +564,7 @@ class FluidSynthVoices extends Sf2Voices {
   master = 1;
   constructor(instance, font, options) {
     if (options.sampleRate > 96e3) throw new RangeError("FluidSynth supports sample rates from 8000 to 96000 Hz");
-    super(instance, font, options, -14);
+    super(instance, font, options, -14, true);
     this.heap = new HeapWriter(this.wasm.memory);
     this.sysexAt = this.wasm.synth_sysex_buffer() >>> 0;
   }
@@ -705,6 +723,9 @@ class Engine {
   loop = false;
   /** The velocity of each note the file holds now (channel * 128 + note), so a new engine strikes it again. */
   held = new Uint8Array(CHANNELS * 128);
+  /** The notes that sound, for the output amp's gate; null amp: the output passes unchanged. */
+  gate = new NoteGate();
+  amp = null;
   /** Starts with voices, made from options by SoundFontVoices or FmVoices. */
   constructor(voices, options = {}) {
     this.options = normalizeOptions({ ...options, engine: voices.kind });
@@ -880,6 +901,18 @@ class Engine {
     this.ensure();
     this.silence();
   }
+  /** Sets the output amp's ADSR (amp.ts), or null for none. A change keeps the amp's level and stage, so a tweak does
+   *  not fade a playing song in again; switched on while notes sound, it starts at the sustain level. */
+  setAmp(envelope) {
+    this.ensure();
+    if (!envelope) {
+      this.amp = null;
+      return;
+    }
+    const checked = ampEnvelope(envelope);
+    if (this.amp) this.amp.envelope = checked;
+    else this.amp = new AmpStage(checked, this.options.sampleRate, this.gate.open);
+  }
   /** Moves the file to seconds: resets the channels and applies every non-note message before that time. */
   seek(seconds) {
     const song = this.requireSong();
@@ -914,13 +947,22 @@ class Engine {
    *  engine as it is (each engine resets on the GM, GM2, GS and XG resets itself). */
   apply(song, index) {
     const data = (song.messages[index] & 240) === 240 ? song.sysex.get(index) : void 0;
-    if (data) this.ensure().sysex(data, 0, data.length);
-    else this.message(song.messages[index]);
+    if (data) {
+      this.ensure().sysex(data, 0, data.length);
+      return;
+    }
+    const packed = song.messages[index];
+    this.message(packed);
+    if (packed === MIDI_RESET) this.gate.clear();
+    else this.gate.message(packed & 255, packed >>> 8 & 255, packed >>> 16 & 255);
   }
   /** Continues a loaded file on the active engine: its state up to the position, then the notes it holds. */
   restore() {
     this.chase(this.song ? this.index : 0);
-    for (let i = 0; i < this.held.length; i++) if (this.held[i]) this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+    for (let i = 0; i < this.held.length; i++) if (this.held[i]) {
+      this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+      this.gate.message(144 | i >> 7, i & 127, this.held[i]);
+    }
   }
   /** Plays file message index and keeps note on and off in held; a reset ends every held note. */
   play1(song, index) {
@@ -951,12 +993,15 @@ class Engine {
     switch (op) {
       case OP.noteOn:
         v.message(144 | a, b, c);
+        this.gate.message(144 | a, b, c);
         break;
       case OP.noteOff:
         v.message(128 | a, b, 0);
+        this.gate.message(128 | a, b, 0);
         break;
       case OP.controlChange:
         v.message(176 | a, b, c);
+        this.gate.message(176 | a, b, c);
         break;
       case OP.programChange:
         v.message(192 | a, b, 0);
@@ -975,6 +1020,7 @@ class Engine {
         break;
       case OP.reset:
         v.message(MIDI_RESET, 0, 0);
+        this.gate.clear();
         break;
       default:
         throw new RangeError("Unknown event operation");
@@ -993,11 +1039,13 @@ class Engine {
     this.controlAll(120);
     if (this.active instanceof FluidSynthVoices) this.active.silence();
     this.held.fill(0);
+    this.gate.clear();
   }
   /** Sustain off and All Notes Off (123) on every channel: voices release. */
   notesOff() {
     this.controlAll(123);
     this.held.fill(0);
+    this.gate.clear();
   }
   /** The file reached its end: start again when looping, else end with the notes released. */
   finish() {
@@ -1036,6 +1084,7 @@ class Engine {
         n = Math.min(n, Math.ceil((next - this.position) / this.rate));
       }
       v.render(left, right, offset + done, n);
+      this.amp?.apply(this.gate.open, left, right, offset + done, n);
       if (this.state === "playing") this.position += n * this.rate;
       done += n;
     }
@@ -1372,6 +1421,10 @@ class OfflineSynth {
   setFmBank(bank) {
     this.engine.setFmBank(bank);
     return this.engine.info();
+  }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none; a RangeError names a field out of range. */
+  setAmpEnvelope(envelope) {
+    this.engine.setAmp(envelope);
   }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl). */

@@ -68,8 +68,15 @@
       "commit": "012ae73c6d0a2cb09ffe86475f5c6fba3926e200",
       "archive": "vendor/sources/gcem-1.18.0.tar.gz"
     },
-    "emscripten": "4.0.10",
+    "emscripten": "7.0.1",
     "script": "scripts/build-fluidsynth.sh",
-    "patch": "native/fluidsynth/embedded.patch"
+    "patch": "native/fluidsynth/embedded.patch",
+    "stbVorbis": {
+      "repository": "https://github.com/nothings/stb",
+      "version": "1.25",
+      "commit": "6b5799bae8a1fe3792691ef4b72ae26434c3e799",
+      "file": "native/fluidsynth/stb_vorbis.c",
+      "use": "SF3 Ogg Vorbis sample decoding, copied unchanged"
+    }
   }
 }

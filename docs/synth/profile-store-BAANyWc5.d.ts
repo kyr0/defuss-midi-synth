@@ -174,6 +174,30 @@ type SoundFontSource = string | URL | ArrayBuffer | Uint8Array;
  *  asset directory. */
 type BankSource = string | URL | ArrayBuffer | Uint8Array;
 
+/** The output amp: an ADSR on the whole synthesizer's output, keyed by the notes that sound. The gate opens when the
+ *  first key goes down and closes when the last note ends (its key up and no sustain pedal holding it); the attack
+ *  rises from the level reached, the release falls from it. A song therefore fades in at its first note and out after
+ *  its last, and live playing shapes each phrase.
+ *
+ *  Why on the output and not per voice: VERIFIED: TinySoundFont, libADLMIDI and the hardware cores take no envelope
+ *  override, and FluidSynth applies SoundFont NRPNs (MSB 120) as offsets to each instrument's own envelope
+ *  (fluid_synth.c, fluid_synth_set_gen_LOCAL, in the pinned 2.6.3 archive), so one gain stage is the only shape every
+ *  engine plays the same way. */
+interface AmpEnvelope {
+    /** Seconds from the level at the gate's opening to full level. */
+    attack: number;
+    /** Seconds from full level to the sustain level. */
+    decay: number;
+    /** The level, 0 to 1, held while the gate stays open. */
+    sustain: number;
+    /** Seconds from the level at the gate's closing to silence. */
+    release: number;
+    /** Bends, -1 to 1: 0 straight, above 0 fast first, below 0 slow first (as defuss-shadcn's ADSR envelope draws them). */
+    attackCurve?: number;
+    decayCurve?: number;
+    releaseCurve?: number;
+}
+
 /** The parts of a defuss-storage file handle the store uses; any adapter's StorageFile has them. */
 interface ProfileStorageFile {
     readonly maxReadBytes: number;
@@ -225,4 +249,4 @@ declare function createProfileStore(storage: ProfileStorage): ProfileStore;
 declare function openProfileStore(name?: string): Promise<ProfileStore>;
 
 export { PROFILE_DESCRIPTORS as j, SYNTH_PROFILES as r, createProfileStore as t, openProfileStore as u };
-export type { BankSource as B, EngineOptions as E, FmInfo as F, LoadProgress as L, MidiLoadOptions as M, ProfileSourceMap as P, RenderStats as R, SynthProfile as S, TimedEvent as T, SoundFontSource as a, ProgressListener as b, SynthInfo as c, ProfileSources as d, SynthEvent as e, SoundFontEngine as f, EngineKind as g, PlaybackInfo as h, MidiMetadata as i, Preset as k, ProfileAvailability as l, ProfileDescriptor as m, ProfileStorage as n, ProfileStorageFile as o, ProfileStore as p, ProfileUserAssets as q, StoredProfileSources as s, PackedEvent as v };
+export type { AmpEnvelope as A, BankSource as B, EngineOptions as E, FmInfo as F, LoadProgress as L, MidiLoadOptions as M, ProfileSourceMap as P, RenderStats as R, SynthProfile as S, TimedEvent as T, SoundFontSource as a, ProgressListener as b, SynthInfo as c, ProfileSources as d, SynthEvent as e, SoundFontEngine as f, EngineKind as g, PlaybackInfo as h, MidiMetadata as i, Preset as k, ProfileAvailability as l, ProfileDescriptor as m, ProfileStorage as n, ProfileStorageFile as o, ProfileStore as p, ProfileUserAssets as q, StoredProfileSources as s, PackedEvent as v };

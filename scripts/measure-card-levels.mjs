@@ -1,10 +1,11 @@
-// Run at the project root with Node and FFmpeg. Measure each bank's base gain using the demo's opening track.
+// Run at the project root with Node and FFmpeg. Measure each bank's base gain using the demo's opening track; arguments
+// limit the run to the variants whose key contains one of them (the reference always runs).
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { renderWav } from '../docs/render.js';
 import { OfflineSynth } from '../docs/synth/offline.js';
-import { cards, variantSources, SF2_ENGINES, soundFonts, soundFontTrimDb } from '../docs/sound-cards.js';
+import { cards, variantSources, soundFonts, soundFontTrimDb } from '../docs/sound-cards.js';
 
 const rate = 48000, seconds = 20, frames = seconds * rate;
 const { albums } = JSON.parse(await readFile('docs/music/index.json'));
@@ -32,8 +33,10 @@ const master = 0.6;
 const referenceKind = 'sb16-opl3';
 const report = { reference: referenceKind, sampleRate: rate, startSeconds: 0, seconds, master, file: track.file, fmBank: album.fm.bank, tempo, variants: {} };
 // Each SoundFont on each SF2 engine is a variant of its own, keyed engine:font.
-const fonts = SF2_ENGINES.flatMap(kind => soundFonts.map(font => ({ kind, key: `${kind}:${font.id}`, font, trimDb: soundFontTrimDb(kind, font.id) })));
-const variants = [...cards.flatMap(card => card.variants), ...fonts];
+const fonts = soundFonts.flatMap(font => font.engines.map(kind => ({ kind, key: `${kind}:${font.id}`, font, trimDb: soundFontTrimDb(kind, font.id) })));
+const only = process.argv.slice(2);
+const variants = [...cards.flatMap(card => card.variants), ...fonts]
+  .filter(v => !only.length || v.kind === 'sb16-opl3' || only.some(part => (v.key ?? v.file ?? v.kind).includes(part)));
 const reference = variants.find(v => v.kind === referenceKind);
 for (const variant of [reference, ...variants.filter(v => v !== reference)]) {
   const { kind, file, font } = variant, key = variant.key ?? file ?? kind;

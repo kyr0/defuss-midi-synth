@@ -46,7 +46,8 @@ export function musFixture(): Uint8Array {
  * 60: "low" one cycle per 100 frames at 48 kHz (480 Hz), "high" one per 50 (960 Hz). Preset 0 of bank 0 plays low,
  * preset 1 of bank 0 and the drum kit (preset 0 of bank 128) play high. Written as the emulator's MIDI test writes it.
  */
-export function soundfont(): Uint8Array {
+/** release: the instruments' volume envelope release in timecents (0 is one second); left out, SF2's default. */
+export function soundfont(release?: number): Uint8Array {
   const text = (value: string, length: number) => Uint8Array.from({ length }, (_, i) => value.charCodeAt(i) || 0);
   const le = (bytes: number, value: number) => Uint8Array.from({ length: bytes }, (_, i) => (value >>> (8 * i)) & 0xff);
   const join = (parts: Uint8Array[]) => {
@@ -73,9 +74,10 @@ export function soundfont(): Uint8Array {
     chunk('pmod', new Uint8Array(10)),
     chunk('pgen', join([gen(41, 0), gen(41, 1), gen(41, 1), gen(0, 0)])),
     chunk('inst', join([text('Low', 20), le(2, 0), text('High', 20), le(2, 1), text('EOI', 20), le(2, 2)])),
-    chunk('ibag', join([bag(0), bag(2), bag(4)])),
+    chunk('ibag', release === undefined ? join([bag(0), bag(2), bag(4)]) : join([bag(0), bag(3), bag(6)])),
     chunk('imod', new Uint8Array(10)),
-    chunk('igen', join([gen(54, 1), gen(53, 0), gen(54, 1), gen(53, 1), gen(0, 0)])),
+    chunk('igen', release === undefined ? join([gen(54, 1), gen(53, 0), gen(54, 1), gen(53, 1), gen(0, 0)])
+      : join([gen(38, release & 0xffff), gen(54, 1), gen(53, 0), gen(38, release & 0xffff), gen(54, 1), gen(53, 1), gen(0, 0)])),
     chunk('shdr', join([shdr('low', 0), shdr('high', 1046), shdr('EOS', 0)])),
   ]);
   const sdta = list('LIST', 'sdta', [chunk('smpl', new Uint8Array(smpl.buffer))]);

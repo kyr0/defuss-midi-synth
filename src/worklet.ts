@@ -3,6 +3,7 @@ import { NativeProfileVoices, instantiateProfile } from './profile-voices.ts';
 import type { Voices } from './voices.ts';
 import { Engine, SYNTH_IMPORTS } from './engine.ts';
 import { RenderSession } from './session.ts';
+import type { AmpEnvelope } from './amp.ts';
 import { normalizeOptions, type EngineKind, type EngineOptions, type MidiLoadOptions, type SoundFontEngine, type PackedEvent } from './types.ts';
 import { instantiateReactor } from './reactor.ts';
 import { FluidSynthVoices, FmVoices, SoundFontVoices } from './voices.ts';
@@ -75,6 +76,7 @@ class MidiProcessor extends AudioWorkletProcessor {
         case 'useEngine': s.clear(); e.use(a[0] as EngineKind); result = e.info(); break;
         case 'loadSoundFont': s.loadSoundFont(a[0] as Uint8Array, a[1] as SoundFontEngine); result = e.info(); break;
         case 'setFmBank': e.setFmBank(a[0] as number); result = e.info(); break;
+        case 'setAmp': e.setAmp(a[0] as AmpEnvelope | null); break;
         case 'loadFmBank': e.loadFmBank(a[0] as Uint8Array); result = e.info(); break;
         case 'loadMidi': s.clear(); result = e.loadMidi(a[0] as Uint8Array, a[1] as MidiLoadOptions); break;
         case 'play': e.play(a[0] as boolean); break;

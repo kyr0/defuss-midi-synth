@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { instantiateReactor } from '../src/reactor.ts';
-import type { FluidSynthExports } from '../src/voices.ts';
+import { soundFontVersion, type FluidSynthExports } from '../src/voices.ts';
 import { OfflineSynth } from '../src/offline.ts';
 import { readBytes } from '../src/assets.ts';
 import { midiFixture, pitch, soundfont } from './fixtures.ts';
@@ -143,4 +143,36 @@ test('the reactor bounds SysEx and reuses grown memory on repeated valid and mal
     assert.equal(w.synth_sysex(bytes.length), 0);
   } finally { w.synth_close(); }
   assert.equal(w.synth_preset_count(), 0);
+});
+
+test('FluidSynth plays SF3: its Ogg Vorbis samples decode to the pitch and level of the SF2 sines', async () => {
+  const sf3 = await readFile(new URL('./sines.sf3', import.meta.url));
+  const play = async (font: Uint8Array, program: number) => {
+    const s = await OfflineSynth.create({ ...options, soundfont: font });
+    try {
+      s.sendMidi([0xc0, program], 0); s.sendMidi(on, 0);
+      const pcm = s.render(9600).left.slice(2400);
+      return { presets: s.info.presets.map(p => `${p.bank}:${p.program} ${p.name}`), hz: pitch(pcm), rms: Math.sqrt(pcm.reduce((sum, x) => sum + x * x, 0) / pcm.length) };
+    } finally { s.close(); }
+  };
+  for (const [program, hz] of [[0, 480], [1, 960]]) {
+    const compressed = await play(sf3, program), plain = await play(soundfont(), program);
+    assert.deepEqual(compressed.presets, ['0:0 Low', '0:1 High', '128:0 Drums']);
+    assert.ok(Math.abs(compressed.hz - hz) < 1, `${compressed.hz} Hz`);
+    assert.ok(Math.abs(20 * Math.log10(compressed.rms / plain.rms)) < 1, `${compressed.rms} vs ${plain.rms}`);
+  }
+});
+
+test('TinySoundFont rejects SF3 and keeps its SoundFont; soundFontVersion reads the ifil chunk', async () => {
+  const sf3 = await readFile(new URL('./sines.sf3', import.meta.url));
+  assert.equal(soundFontVersion(sf3), 3);
+  assert.equal(soundFontVersion(soundfont()), 2);
+  assert.equal(soundFontVersion(Uint8Array.of(1, 2, 3)), 0);
+  await assert.rejects(OfflineSynth.create({ baseUrl, soundfont: sf3 }), /SF3 SoundFonts play on FluidSynth only/);
+  const s = await OfflineSynth.create({ baseUrl, soundfont: soundfont() });
+  try {
+    await assert.rejects(s.loadSoundFont(sf3), /SF3 SoundFonts play on FluidSynth only/);
+    assert.equal(s.info.presets.length, 3);
+    assert.equal((await s.useSoundFont(sf3, 'fluidsynth')).presets.length, 3);
+  } finally { s.close(); }
 });

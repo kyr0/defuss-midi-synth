@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- FluidSynth plays SF3 SoundFonts: `embedded.patch` decodes their Ogg Vorbis samples with stb_vorbis 1.25 (`native/fluidsynth/stb_vorbis.c`). TinySoundFont rejects SF3 with an error instead of playing compressed bytes as PCM.
+- The demo's SoundFont row offers the Sound Blaster PCI 128's 2, 4 and 8 MB ECW wavesets as SF3 SoundFonts on FluidSynth (`docs/soundcards/sb128_EAPCI{2,4,8}M.sf3`, 1.6, 2.7 and 4.0 MB). `scripts/ecw-to-sf3.py` converts them through the samples the sb-pci128 core plays and writes those samples as WAV files; `scripts/ecw-sf3-compare.mjs` checks them against the core. The row's heading drops "(SF2)".
+- FluidSynth builds with Emscripten 7.0.1; `make wasm-docker` uses `emscripten/emsdk:7.0.1`.
+- `setAmpEnvelope(envelope)` on both facades: an ADSR on the whole output, its gate opened by the first key down and closed when the last note ends, pedal included; exports `AmpEnvelope`.
+- The demo's FX section gains a Preset list with seven genres, a Low cut and High shelf on the EQ, a Saturator (Tape, Tube, Distortion; Drive, Mix), the Compressor on its transfer curve with Knee, Makeup and live gain reduction, and an Amp module with an Output knob (the master volume). Lookahead peak limiters after the EQ, after the Saturator and at the output (−1 dBFS, exports too) keep every stage from clipping. Reverb is removed from the chain. SF3 files open on FluidSynth.
+- The demo opens on the PCI 128's SF2 on FluidSynth instead of its 2 MB ECW waveset on the sb-pci128 core, with new FX defaults: Low cut 30 Hz, Low +3.5 dB, Mid −1.5 dB at 500 Hz, High shelf +0.5 dB; Tape saturation at 3 dB and 85 %; the compressor at −24 dB, 4:1, 6 dB knee, 3 dB makeup, 5 ms attack, 120 ms release, Auto level off; the Amp on; Output at 100 %.
+
 ## 0.5.0 (2026-12-01)
 
 The first release since 0.3.0. It also ships the 0.4.0 changes below, which were never released on their own.

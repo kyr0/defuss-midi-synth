@@ -815,6 +815,136 @@ class MidiStream {
   }
 }
 
+const MAX_TIME = 32;
+function ampEnvelope(envelope) {
+  const field = (key, min, max, fallback) => {
+    const value = envelope[key] ?? fallback;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw new RangeError(`amp ${key} must be a number in [${min}, ${max}]`);
+    return value;
+  };
+  return {
+    attack: field("attack", 0, MAX_TIME),
+    decay: field("decay", 0, MAX_TIME),
+    sustain: field("sustain", 0, 1),
+    release: field("release", 0, MAX_TIME),
+    attackCurve: field("attackCurve", -1, 1, 0),
+    decayCurve: field("decayCurve", -1, 1, 0),
+    releaseCurve: field("releaseCurve", -1, 1, 0)
+  };
+}
+function bend(t, curve) {
+  const k = curve * 8;
+  return Math.abs(k) < 1e-4 ? t : (1 - Math.exp(-k * t)) / (1 - Math.exp(-k));
+}
+class NoteGate {
+  down = new Uint8Array(16 * 128);
+  held = new Uint8Array(16 * 128);
+  pedal = new Uint8Array(16);
+  count = 0;
+  get open() {
+    return this.count > 0;
+  }
+  /** Status byte and data bytes of a channel message; MIDI_RESET (0xff) and anything else are ignored by the caller. */
+  message(status, data1, data2) {
+    const kind = status & 240, channel = status & 15, key = channel << 7 | data1 & 127;
+    if (kind === 144 && data2 > 0) {
+      if (!this.down[key] && !this.held[key]) this.count++;
+      this.down[key] = 1;
+      this.held[key] = 0;
+    } else if (kind === 128 || kind === 144) {
+      if (!this.down[key]) return;
+      this.down[key] = 0;
+      if (this.pedal[channel]) this.held[key] = 1;
+      else this.count--;
+    } else if (kind === 176 && data1 === 64) {
+      this.pedal[channel] = data2 >= 64 ? 1 : 0;
+      if (!this.pedal[channel]) this.release(channel, this.held);
+    } else if (kind === 176 && data1 === 123 && this.pedal[channel]) {
+      for (let key2 = channel << 7; key2 < channel + 1 << 7; key2++) if (this.down[key2]) {
+        this.down[key2] = 0;
+        this.held[key2] = 1;
+      }
+    } else if (kind === 176 && (data1 === 120 || data1 === 123)) {
+      this.release(channel, this.down);
+      this.release(channel, this.held);
+    }
+  }
+  release(channel, notes) {
+    for (let key = channel << 7; key < channel + 1 << 7; key++) if (notes[key]) {
+      notes[key] = 0;
+      this.count--;
+    }
+  }
+  /** Every note ends and every pedal lifts: a reset, a stop, a seek. */
+  clear() {
+    this.down.fill(0);
+    this.held.fill(0);
+    this.pedal.fill(0);
+    this.count = 0;
+  }
+}
+class AmpStage {
+  /** open: whether notes sound already, so an amp switched on mid-song starts at the sustain level, not a fade-in. */
+  constructor(envelope, sampleRate, gate = false) {
+    this.sampleRate = sampleRate;
+    this.gate = gate;
+    this.envelope = envelope;
+    this.stage = gate ? "sustain" : "idle";
+    this.level = gate ? envelope.sustain : 0;
+  }
+  sampleRate;
+  gate;
+  stage;
+  /** Frames into the stage: counted, not summed in seconds, so a stage ends on its exact frame. */
+  frames = 0;
+  from = 0;
+  level;
+  /** The ADSR; a new one keeps the stage and level reached. */
+  envelope;
+  /** Multiplies frames at..at+n of left and right by the level; open is the gate for these frames. */
+  apply(open, left, right, at, n) {
+    if (open !== this.gate) {
+      this.gate = open;
+      this.stage = open ? "attack" : "release";
+      this.from = this.level;
+      this.frames = 0;
+    }
+    for (let i = at; i < at + n; i++) {
+      const level = this.next();
+      left[i] *= level;
+      right[i] *= level;
+    }
+  }
+  next() {
+    const e = this.envelope, time = this.frames / this.sampleRate;
+    if (this.stage === "attack") {
+      if (time < e.attack) {
+        this.frames++;
+        return this.level = this.from + (1 - this.from) * bend(time / e.attack, e.attackCurve);
+      }
+      this.stage = "decay";
+      this.frames = 0;
+      return this.next();
+    }
+    if (this.stage === "decay") {
+      if (time < e.decay) {
+        this.frames++;
+        return this.level = 1 + (e.sustain - 1) * bend(time / e.decay, e.decayCurve);
+      }
+      this.stage = "sustain";
+    }
+    if (this.stage === "sustain") return this.level = e.sustain;
+    if (this.stage === "release") {
+      if (time < e.release && this.from > 0) {
+        this.frames++;
+        return this.level = this.from * (1 - bend(time / e.release, e.releaseCurve));
+      }
+      this.stage = "idle";
+    }
+    return this.level = 0;
+  }
+}
+
 const PARTS = [["assets", "dspack"], ["wasm", "wasm"]];
 const WRITE_CHUNK = 64 * 1024 * 1024, MIN_WRITE = 64 * 1024;
 const fileName = (profile, ext) => `${profile}.${ext}`;
@@ -917,4 +1047,4 @@ async function openProfileStore(name = "defuss-midi-synth") {
   return createProfileStore(await createDirectoryStorage(root));
 }
 
-export { SYSEX_MAX as A, MAX_BANK_BYTES as B, isResetMessage as C, masterVolume as D, MAX_SOUNDFONT_BYTES as E, FM_BANKS as F, GM_PROGRAMS as G, OP as H, OP_COUNT as I, isSysEx as J, MidiStream as M, NativeProfileVoices as N, OPERAND_MAX as O, PROFILE_DESCRIPTORS as P, SOUNDFONT_ASSET as S, isNativeProfile as a, nativePart as b, isSoundFontEngine as c, soundFontBytes as d, isSynthProfile as e, finite as f, checkSoundFontEngine as g, engineKind as h, integer as i, bankBytes as j, inputBytes as k, MAX_SONG_BYTES as l, moduleKey as m, normalizeOptions as n, MidiParser as o, packEvent as p, SYNTH_PROFILES as q, readBytes as r, selectEngine as s, createProfileStore as t, isReset as u, openProfileStore as v, withProfileSources as w, dataBytes as x, MIDI_RESET as y, packMessage as z };
+export { packMessage as A, SYSEX_MAX as B, MAX_BANK_BYTES as C, isResetMessage as D, masterVolume as E, MAX_SOUNDFONT_BYTES as F, GM_PROGRAMS as G, NoteGate as H, FM_BANKS as I, AmpStage as J, OP as K, OP_COUNT as L, MidiStream as M, NativeProfileVoices as N, OPERAND_MAX as O, PROFILE_DESCRIPTORS as P, isSysEx as Q, SOUNDFONT_ASSET as S, isNativeProfile as a, nativePart as b, isSoundFontEngine as c, soundFontBytes as d, isSynthProfile as e, finite as f, checkSoundFontEngine as g, engineKind as h, integer as i, ampEnvelope as j, bankBytes as k, inputBytes as l, moduleKey as m, normalizeOptions as n, MAX_SONG_BYTES as o, packEvent as p, MidiParser as q, readBytes as r, selectEngine as s, SYNTH_PROFILES as t, createProfileStore as u, isReset as v, withProfileSources as w, openProfileStore as x, dataBytes as y, MIDI_RESET as z };

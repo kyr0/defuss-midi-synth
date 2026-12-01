@@ -48,12 +48,12 @@ status: ## Check this project's demo server
 log: ## Show recent server logs (N=80 default)
 	@tail -n $(or $(N),80) var/log/server.stdout var/log/server.stderr
 .PHONY: wasm-fluidsynth
-wasm-fluidsynth: ## Rebuild and validate FluidSynth with Emscripten 4.0.10
+wasm-fluidsynth: ## Rebuild and validate FluidSynth with Emscripten 7.0.1
 	bash scripts/build-fluidsynth.sh
 wasm: ## Rebuild bundled engines from native/ with emcc on PATH and check the OPL3 block renderer
 	bash scripts/rebuild-wasm.sh
-wasm-docker: ## Rebuild bundled engines with the Emscripten 4.0.10 container
-	docker run --rm -u "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" -w /src emscripten/emsdk:4.0.10 bash scripts/rebuild-wasm.sh
+wasm-docker: ## Rebuild bundled engines with the Emscripten 7.0.1 container
+	docker run --rm -u "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" -w /src emscripten/emsdk:7.0.1 bash scripts/rebuild-wasm.sh
 vae: ## Run the pinned defuss-vae gate
 	bash scripts/vae.sh gate --session defuss-midi-synth
 pack: build ## Create the npm-compatible package tarball

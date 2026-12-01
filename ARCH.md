@@ -17,6 +17,7 @@ flowchart LR
 | Owner | Responsibility | Reason |
 | --- | --- | --- |
 | `native/synth.c` | TinySoundFont behind one message entry, preset lookup and planar rendering | The per-sample work stays in C, and a standalone module needs no Emscripten glue. |
+| `src/amp.ts` | The output amp: an ADSR keyed by the notes that sound, applied to each rendered block | TinySoundFont, libADLMIDI and the hardware cores take no envelope override, and FluidSynth's SoundFont NRPNs only offset each instrument's envelope; one gain stage after the engine is the only shape all engines play alike, and the engine sees every note at its frame. |
 | `native/fluidsynth/bridge.c` | Memory-backed SF2 loader and planar stereo adapter for FluidSynth 2.6.3 | The embedded OS abstraction supports a single-threaded reactor. Bounded callbacks read SF2 from linear memory. Two cache names allow old and replacement fonts with identical sample offsets to coexist during a load. |
 | `native/fm.cpp`, `native/adlmidi/` | libADLMIDI's real-time API behind the same kind of ABI; Nuked OPL3 with a block renderer | libADLMIDI maps General MIDI to OPL3 voices with the games' banks; the block renderer makes the chip affordable on an audio thread. |
 | `native/profiles/` | The five native cores and their adapters behind ABI 2 (`profile_pack.h`) | Each upstream emulator keeps its own structure, and the in-tree ECW and GF1 cores implement the ABI directly; an adapter is the only code that knows both the core and the host. |

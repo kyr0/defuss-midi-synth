@@ -39,3 +39,138 @@ index a4814bc..0a87e93 100644
  
      return loader;
  }
+diff --git a/src/sfloader/fluid_sffile.c b/src/sfloader/fluid_sffile.c
+--- a/src/sfloader/fluid_sffile.c
++++ b/src/sfloader/fluid_sffile.c
+@@ -709,7 +709,7 @@
+ 
+             if(sf->version.major == 3)
+             {
+-#if !LIBSNDFILE_SUPPORT
++#if !LIBSNDFILE_SUPPORT && !defined(FLUID_SF3_STB_VORBIS)
+                 FLUID_LOG(FLUID_WARN,
+                           "Sound font version is %d.%d but fluidsynth was compiled without"
+                           " support for (v3.x)",
+@@ -2826,6 +2826,122 @@
+ error_exit:
+     FLUID_FREE(wav_data);
+     sf_close(sndfile);
++    return -1;
++}
++#elif defined(FLUID_SF3_STB_VORBIS)
++/* defuss-midi-synth: without libsndfile, decode SF3's Ogg Vorbis samples with stb_vorbis (compiled beside the library).
++ * Samples convert to 16 bits as the libsndfile path does: NaN is silence, each value saturates at full scale and
++ * rounds to nearest, without rescaling the waveform. */
++#define STB_VORBIS_HEADER_ONLY
++#define STB_VORBIS_NO_STDIO
++#define STB_VORBIS_NO_PUSHDATA_API
++#include "stb_vorbis.c"
++
++static int fluid_sffile_read_vorbis(SFData *sf, unsigned int start_byte, unsigned int end_byte, short **data)
++{
++    unsigned char *ogg;
++    stb_vorbis *vorbis;
++    stb_vorbis_info info;
++    unsigned int size;
++    int error = 0, frames, read = 0;
++    short *wav_data = NULL;
++    float buffer[1024];
++
++    /* end_byte is the last byte of the compressed sample, as in the libsndfile path's virtual file. */
++    if((start_byte > sf->samplesize) || (end_byte >= sf->samplesize) || (end_byte < start_byte))
++    {
++        FLUID_LOG(FLUID_ERR, "Ogg Vorbis data offsets exceed sample data chunk");
++        return -1;
++    }
++
++    size = end_byte + 1 - start_byte;
++    ogg = FLUID_ARRAY(unsigned char, size);
++
++    if(ogg == NULL)
++    {
++        FLUID_LOG(FLUID_PANIC, "Out of memory");
++        return -1;
++    }
++
++    if(sf->fcbs->fseek(sf->sffd, sf->samplepos + start_byte, SEEK_SET) == FLUID_FAILED
++            || sf->fcbs->fread(ogg, size, sf->sffd) == FLUID_FAILED)
++    {
++        FLUID_LOG(FLUID_ERR, "Failed to read compressed sample");
++        FLUID_FREE(ogg);
++        return -1;
++    }
++
++    vorbis = stb_vorbis_open_memory(ogg, (int)size, &error, NULL);
++
++    if(vorbis == NULL)
++    {
++        FLUID_LOG(FLUID_ERR, "Failed to open Ogg Vorbis sample (stb_vorbis error %d)", error);
++        FLUID_FREE(ogg);
++        return -1;
++    }
++
++    info = stb_vorbis_get_info(vorbis);
++    frames = (int)stb_vorbis_stream_length_in_samples(vorbis);
++
++    if(info.channels != 1)
++    {
++        FLUID_LOG(FLUID_DBG, "Unsupported channel count %d in ogg sample", info.channels);
++        goto error_exit;
++    }
++
++    if(frames <= 0)
++    {
++        FLUID_LOG(FLUID_DBG, "Empty decompressed sample");
++        *data = NULL;
++        stb_vorbis_close(vorbis);
++        FLUID_FREE(ogg);
++        return 0;
++    }
++
++    wav_data = FLUID_ARRAY(short, frames);
++
++    if(wav_data == NULL)
++    {
++        FLUID_LOG(FLUID_PANIC, "Out of memory");
++        goto error_exit;
++    }
++
++    while(read < frames)
++    {
++        int i, n = stb_vorbis_get_samples_float_interleaved(vorbis, 1, buffer,
++                   frames - read < 1024 ? frames - read : 1024);
++
++        if(n <= 0)
++        {
++            FLUID_LOG(FLUID_ERR, "Ogg Vorbis sample ended after %d of %d frames", read, frames);
++            goto error_exit;
++        }
++
++        for(i = 0; i < n; i++)
++        {
++            float sample = buffer[i];
++
++            if(isnan(sample))
++            {
++                sample = 0;
++            }
++
++            fluid_clip(sample, -1.0f, 32767.0f / 32768.0f);
++            wav_data[read + i] = (short)lrintf(sample * 32768.0f);
++        }
++
++        read += n;
++    }
++
++    stb_vorbis_close(vorbis);
++    FLUID_FREE(ogg);
++    *data = wav_data;
++    return frames;
++
++error_exit:
++    FLUID_FREE(wav_data);
++    stb_vorbis_close(vorbis);
++    FLUID_FREE(ogg);
+     return -1;
+ }
+ #else

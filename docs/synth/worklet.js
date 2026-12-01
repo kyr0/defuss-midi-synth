@@ -911,8 +911,8 @@ function parseMus(bytes) {
         break;
       }
       case 2: {
-        const bend = r.u8() * 64;
-        push(224, bend & 127, bend >> 7);
+        const bend2 = r.u8() * 64;
+        push(224, bend2 & 127, bend2 >> 7);
         break;
       }
       case 3: {
@@ -935,6 +935,135 @@ function parseMus(bytes) {
   }
   return { title: "", duration: tick / MUS_RATE, times: Float64Array.from(times), messages: Uint32Array.from(messages), sysex: /* @__PURE__ */ new Map() };
 }
+
+// src/amp.ts
+var MAX_TIME = 32;
+function ampEnvelope(envelope) {
+  const field = (key, min, max, fallback) => {
+    const value = envelope[key] ?? fallback;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw new RangeError(`amp ${key} must be a number in [${min}, ${max}]`);
+    return value;
+  };
+  return {
+    attack: field("attack", 0, MAX_TIME),
+    decay: field("decay", 0, MAX_TIME),
+    sustain: field("sustain", 0, 1),
+    release: field("release", 0, MAX_TIME),
+    attackCurve: field("attackCurve", -1, 1, 0),
+    decayCurve: field("decayCurve", -1, 1, 0),
+    releaseCurve: field("releaseCurve", -1, 1, 0)
+  };
+}
+function bend(t, curve) {
+  const k = curve * 8;
+  return Math.abs(k) < 1e-4 ? t : (1 - Math.exp(-k * t)) / (1 - Math.exp(-k));
+}
+var NoteGate = class {
+  down = new Uint8Array(16 * 128);
+  held = new Uint8Array(16 * 128);
+  pedal = new Uint8Array(16);
+  count = 0;
+  get open() {
+    return this.count > 0;
+  }
+  /** Status byte and data bytes of a channel message; MIDI_RESET (0xff) and anything else are ignored by the caller. */
+  message(status, data1, data2) {
+    const kind = status & 240, channel = status & 15, key = channel << 7 | data1 & 127;
+    if (kind === 144 && data2 > 0) {
+      if (!this.down[key] && !this.held[key]) this.count++;
+      this.down[key] = 1;
+      this.held[key] = 0;
+    } else if (kind === 128 || kind === 144) {
+      if (!this.down[key]) return;
+      this.down[key] = 0;
+      if (this.pedal[channel]) this.held[key] = 1;
+      else this.count--;
+    } else if (kind === 176 && data1 === 64) {
+      this.pedal[channel] = data2 >= 64 ? 1 : 0;
+      if (!this.pedal[channel]) this.release(channel, this.held);
+    } else if (kind === 176 && data1 === 123 && this.pedal[channel]) {
+      for (let key2 = channel << 7; key2 < channel + 1 << 7; key2++) if (this.down[key2]) {
+        this.down[key2] = 0;
+        this.held[key2] = 1;
+      }
+    } else if (kind === 176 && (data1 === 120 || data1 === 123)) {
+      this.release(channel, this.down);
+      this.release(channel, this.held);
+    }
+  }
+  release(channel, notes) {
+    for (let key = channel << 7; key < channel + 1 << 7; key++) if (notes[key]) {
+      notes[key] = 0;
+      this.count--;
+    }
+  }
+  /** Every note ends and every pedal lifts: a reset, a stop, a seek. */
+  clear() {
+    this.down.fill(0);
+    this.held.fill(0);
+    this.pedal.fill(0);
+    this.count = 0;
+  }
+};
+var AmpStage = class {
+  /** open: whether notes sound already, so an amp switched on mid-song starts at the sustain level, not a fade-in. */
+  constructor(envelope, sampleRate2, gate = false) {
+    this.sampleRate = sampleRate2;
+    this.gate = gate;
+    this.envelope = envelope;
+    this.stage = gate ? "sustain" : "idle";
+    this.level = gate ? envelope.sustain : 0;
+  }
+  stage;
+  /** Frames into the stage: counted, not summed in seconds, so a stage ends on its exact frame. */
+  frames = 0;
+  from = 0;
+  level;
+  /** The ADSR; a new one keeps the stage and level reached. */
+  envelope;
+  /** Multiplies frames at..at+n of left and right by the level; open is the gate for these frames. */
+  apply(open, left, right, at, n) {
+    if (open !== this.gate) {
+      this.gate = open;
+      this.stage = open ? "attack" : "release";
+      this.from = this.level;
+      this.frames = 0;
+    }
+    for (let i = at; i < at + n; i++) {
+      const level = this.next();
+      left[i] *= level;
+      right[i] *= level;
+    }
+  }
+  next() {
+    const e = this.envelope, time = this.frames / this.sampleRate;
+    if (this.stage === "attack") {
+      if (time < e.attack) {
+        this.frames++;
+        return this.level = this.from + (1 - this.from) * bend(time / e.attack, e.attackCurve);
+      }
+      this.stage = "decay";
+      this.frames = 0;
+      return this.next();
+    }
+    if (this.stage === "decay") {
+      if (time < e.decay) {
+        this.frames++;
+        return this.level = 1 + (e.sustain - 1) * bend(time / e.decay, e.decayCurve);
+      }
+      this.stage = "sustain";
+    }
+    if (this.stage === "sustain") return this.level = e.sustain;
+    if (this.stage === "release") {
+      if (time < e.release && this.from > 0) {
+        this.frames++;
+        return this.level = this.from * (1 - bend(time / e.release, e.releaseCurve));
+      }
+      this.stage = "idle";
+    }
+    return this.level = 0;
+  }
+};
 
 // src/voices.ts
 var SYNTH_IMPORTS = { env: { emscripten_notify_memory_growth: () => void 0 } };
@@ -977,10 +1106,26 @@ var HeapWriter = class {
     for (let i = 0; i < length; i++) heap[at + i] = bytes[offset + i];
   }
 };
+function soundFontVersion(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const id = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.byteLength < 12 || id(0) !== "RIFF" || id(8) !== "sfbk") return 0;
+  for (let at = 12; at + 8 <= bytes.byteLength; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) {
+    if (id(at) !== "LIST" || at + 12 > bytes.byteLength || id(at + 8) !== "INFO") continue;
+    const end = Math.min(bytes.byteLength, at + 8 + view.getUint32(at + 4, true));
+    for (let sub = at + 12; sub + 8 <= end; sub += 8 + view.getUint32(sub + 4, true) + (view.getUint32(sub + 4, true) & 1)) {
+      if (id(sub) === "ifil" && sub + 10 <= end) return view.getUint16(sub + 8, true);
+    }
+  }
+  return 0;
+}
 var Sf2Voices = class {
-  constructor(instance, soundfont, options, gainDb) {
+  /** sf3: whether the engine decodes SF3's Ogg Vorbis samples. A base parameter, because the constructor loads the
+   *  first SoundFont before a subclass's fields exist. */
+  constructor(instance, soundfont, options, gainDb, sf3 = false) {
     this.options = options;
     this.gainDb = gainDb;
+    this.sf3 = sf3;
     this.wasm = instance.exports;
     this.wasm._initialize?.();
     this.output = new PlanarOutput(this.wasm.memory, this.wasm.synth_render(0));
@@ -992,6 +1137,7 @@ var Sf2Voices = class {
   /** Replaces the SoundFont; a rejected one leaves the loaded SoundFont in place (synth_load parses it first). */
   load(data) {
     const w = this.wasm, bytes = inputBytes(data, MAX_SOUNDFONT_BYTES, "SoundFont length");
+    if (!this.sf3 && soundFontVersion(bytes) === 3) throw new Error("SF3 SoundFonts play on FluidSynth only");
     const at = w.synth_buffer(bytes.byteLength);
     if (!at) throw new Error("SoundFont buffer allocation failed");
     new Uint8Array(w.memory.buffer, at, bytes.byteLength).set(bytes);
@@ -1057,7 +1203,7 @@ var FluidSynthVoices = class extends Sf2Voices {
   master = 1;
   constructor(instance, font, options) {
     if (options.sampleRate > 96e3) throw new RangeError("FluidSynth supports sample rates from 8000 to 96000 Hz");
-    super(instance, font, options, -14);
+    super(instance, font, options, -14, true);
     this.heap = new HeapWriter(this.wasm.memory);
     this.sysexAt = this.wasm.synth_sysex_buffer() >>> 0;
   }
@@ -1217,6 +1363,9 @@ var Engine = class _Engine {
   loop = false;
   /** The velocity of each note the file holds now (channel * 128 + note), so a new engine strikes it again. */
   held = new Uint8Array(CHANNELS * 128);
+  /** The notes that sound, for the output amp's gate; null amp: the output passes unchanged. */
+  gate = new NoteGate();
+  amp = null;
   /** Starts with voices, made from options by SoundFontVoices or FmVoices. */
   constructor(voices, options = {}) {
     this.options = normalizeOptions({ ...options, engine: voices.kind });
@@ -1392,6 +1541,18 @@ var Engine = class _Engine {
     this.ensure();
     this.silence();
   }
+  /** Sets the output amp's ADSR (amp.ts), or null for none. A change keeps the amp's level and stage, so a tweak does
+   *  not fade a playing song in again; switched on while notes sound, it starts at the sustain level. */
+  setAmp(envelope) {
+    this.ensure();
+    if (!envelope) {
+      this.amp = null;
+      return;
+    }
+    const checked = ampEnvelope(envelope);
+    if (this.amp) this.amp.envelope = checked;
+    else this.amp = new AmpStage(checked, this.options.sampleRate, this.gate.open);
+  }
   /** Moves the file to seconds: resets the channels and applies every non-note message before that time. */
   seek(seconds) {
     const song = this.requireSong();
@@ -1426,13 +1587,22 @@ var Engine = class _Engine {
    *  engine as it is (each engine resets on the GM, GM2, GS and XG resets itself). */
   apply(song, index) {
     const data = (song.messages[index] & 240) === 240 ? song.sysex.get(index) : void 0;
-    if (data) this.ensure().sysex(data, 0, data.length);
-    else this.message(song.messages[index]);
+    if (data) {
+      this.ensure().sysex(data, 0, data.length);
+      return;
+    }
+    const packed = song.messages[index];
+    this.message(packed);
+    if (packed === MIDI_RESET) this.gate.clear();
+    else this.gate.message(packed & 255, packed >>> 8 & 255, packed >>> 16 & 255);
   }
   /** Continues a loaded file on the active engine: its state up to the position, then the notes it holds. */
   restore() {
     this.chase(this.song ? this.index : 0);
-    for (let i = 0; i < this.held.length; i++) if (this.held[i]) this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+    for (let i = 0; i < this.held.length; i++) if (this.held[i]) {
+      this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+      this.gate.message(144 | i >> 7, i & 127, this.held[i]);
+    }
   }
   /** Plays file message index and keeps note on and off in held; a reset ends every held note. */
   play1(song, index) {
@@ -1463,12 +1633,15 @@ var Engine = class _Engine {
     switch (op) {
       case OP.noteOn:
         v.message(144 | a, b, c);
+        this.gate.message(144 | a, b, c);
         break;
       case OP.noteOff:
         v.message(128 | a, b, 0);
+        this.gate.message(128 | a, b, 0);
         break;
       case OP.controlChange:
         v.message(176 | a, b, c);
+        this.gate.message(176 | a, b, c);
         break;
       case OP.programChange:
         v.message(192 | a, b, 0);
@@ -1487,6 +1660,7 @@ var Engine = class _Engine {
         break;
       case OP.reset:
         v.message(MIDI_RESET, 0, 0);
+        this.gate.clear();
         break;
       default:
         throw new RangeError("Unknown event operation");
@@ -1505,11 +1679,13 @@ var Engine = class _Engine {
     this.controlAll(120);
     if (this.active instanceof FluidSynthVoices) this.active.silence();
     this.held.fill(0);
+    this.gate.clear();
   }
   /** Sustain off and All Notes Off (123) on every channel: voices release. */
   notesOff() {
     this.controlAll(123);
     this.held.fill(0);
+    this.gate.clear();
   }
   /** The file reached its end: start again when looping, else end with the notes released. */
   finish() {
@@ -1548,6 +1724,7 @@ var Engine = class _Engine {
         n = Math.min(n, Math.ceil((next - this.position) / this.rate));
       }
       v.render(left, right, offset + done, n);
+      this.amp?.apply(this.gate.open, left, right, offset + done, n);
       if (this.state === "playing") this.position += n * this.rate;
       done += n;
     }
@@ -1838,6 +2015,9 @@ var MidiProcessor = class extends AudioWorkletProcessor {
         case "setFmBank":
           e.setFmBank(a[0]);
           result = e.info();
+          break;
+        case "setAmp":
+          e.setAmp(a[0]);
           break;
         case "loadFmBank":
           e.loadFmBank(a[0]);

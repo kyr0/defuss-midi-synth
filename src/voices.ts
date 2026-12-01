@@ -82,12 +82,31 @@ export interface SoundFontExports {
   synth_preset_name(index: number): number;
 }
 
+/** The major version of a SoundFont's ifil chunk (2 for SF2, 3 for SF3, whose samples are Ogg Vorbis streams), or 0
+ *  when the bytes hold no RIFF sfbk INFO list with an ifil chunk. */
+export function soundFontVersion(bytes: Uint8Array): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const id = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.byteLength < 12 || id(0) !== 'RIFF' || id(8) !== 'sfbk') return 0;
+  for (let at = 12; at + 8 <= bytes.byteLength; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) {
+    if (id(at) !== 'LIST' || at + 12 > bytes.byteLength || id(at + 8) !== 'INFO') continue;
+    const end = Math.min(bytes.byteLength, at + 8 + view.getUint32(at + 4, true));
+    for (let sub = at + 12; sub + 8 <= end; sub += 8 + view.getUint32(sub + 4, true) + (view.getUint32(sub + 4, true) & 1)) {
+      if (id(sub) === 'ifil' && sub + 10 <= end) return view.getUint16(sub + 8, true);
+    }
+  }
+  return 0;
+}
+
 /** Common SF2 loader and planar ABI. Each engine supplies its own MIDI and rendering semantics. */
 abstract class Sf2Voices<T extends SoundFontExports> {
   protected readonly wasm: T;
   protected readonly output: PlanarOutput;
   private list: Preset[] = [];
-  constructor(instance: WebAssembly.Instance, soundfont: Uint8Array, private readonly options: Required<EngineOptions>, private readonly gainDb: number) {
+  /** sf3: whether the engine decodes SF3's Ogg Vorbis samples. A base parameter, because the constructor loads the
+   *  first SoundFont before a subclass's fields exist. */
+  constructor(instance: WebAssembly.Instance, soundfont: Uint8Array, private readonly options: Required<EngineOptions>, private readonly gainDb: number,
+    private readonly sf3 = false) {
     this.wasm = instance.exports as unknown as T;
     this.wasm._initialize?.();
     this.output = new PlanarOutput(this.wasm.memory, this.wasm.synth_render(0));
@@ -96,6 +115,8 @@ abstract class Sf2Voices<T extends SoundFontExports> {
   /** Replaces the SoundFont; a rejected one leaves the loaded SoundFont in place (synth_load parses it first). */
   load(data: Uint8Array): void {
     const w = this.wasm, bytes = inputBytes(data, MAX_SOUNDFONT_BYTES, 'SoundFont length');
+    // VERIFIED: TinySoundFont built without stb_vorbis (native/tsf.h) would read SF3's compressed bytes as PCM.
+    if (!this.sf3 && soundFontVersion(bytes) === 3) throw new Error('SF3 SoundFonts play on FluidSynth only');
     const at = w.synth_buffer(bytes.byteLength);
     if (!at) throw new Error('SoundFont buffer allocation failed');
     new Uint8Array(w.memory.buffer, at, bytes.byteLength).set(bytes);
@@ -163,7 +184,7 @@ export class FluidSynthVoices extends Sf2Voices<FluidSynthExports> implements Vo
   private master = 1;
   constructor(instance: WebAssembly.Instance, font: Uint8Array, options: Required<EngineOptions>) {
     if (options.sampleRate > 96000) throw new RangeError('FluidSynth supports sample rates from 8000 to 96000 Hz');
-    super(instance, font, options, -14);
+    super(instance, font, options, -14, true);
     this.heap = new HeapWriter(this.wasm.memory);
     this.sysexAt = this.wasm.synth_sysex_buffer() >>> 0;
   }

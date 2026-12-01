@@ -142,5 +142,23 @@
     "year": "1998",
     "model": "Sound Blaster PCI 128, 2GMGSMT SoundFont",
     "sha256": "cfa4b5899f118208b2a98b5cc0dd35a81d94b5ac4b44e4652308c2d5aa0d646f"
+  },
+  "sb128_EAPCI2M.sf3": {
+    "manufacturer": "Creative",
+    "year": "1998",
+    "model": "Sound Blaster PCI 128, 2 MB ECW waveset as SF3",
+    "sha256": "33683b6c3c0d74c8570965b41f1b8c897d7107e3086b913d99b94a52550e6ce2"
+  },
+  "sb128_EAPCI4M.sf3": {
+    "manufacturer": "Creative",
+    "year": "1998",
+    "model": "Sound Blaster PCI 128, 4 MB ECW waveset as SF3",
+    "sha256": "eb9232c2de835a685d2c73a1135818d71facd91815a268a2f83b38662fcfcdbd"
+  },
+  "sb128_EAPCI8M.sf3": {
+    "manufacturer": "Creative",
+    "year": "1998",
+    "model": "Sound Blaster PCI 128, 8 MB ECW waveset as SF3",
+    "sha256": "744d4c5f20a0c3634297261e0d5c5bb3fe467799d66f479f726f7b6ead3349cd"
   }
 }

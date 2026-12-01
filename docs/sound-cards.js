@@ -29,16 +29,20 @@ export const cards = [
   })),
 }));
 
-/** The SF2 files the two SoundFont engines play: the Sound Blaster PCI 128's own SoundFont, served beside the cards and
- *  cached like their banks, and the package's open TimGM6mb (GPL-2.0), as a URL relative to the synthesizer's baseUrl. */
+/** The SoundFonts of the SoundFont row and the engines that play each: the Sound Blaster PCI 128's own SF2 and its
+ *  three ECW wavesets as SF3 (scripts/ecw-to-sf3.py), served beside the cards and cached like their banks, and the
+ *  package's open TimGM6mb (GPL-2.0), as a URL relative to the synthesizer's baseUrl. TinySoundFont plays SF2 only. */
 export const SF2_ENGINES = ['soundfont', 'fluidsynth'];
+const ecwFont = size => ({ id: `sb128_EAPCI${size}M.sf3`, name: `PCI 128 ${size} MB ECW (SF3)`, label: `Sound Blaster PCI 128 · ${size} MB ECW as SF3`,
+  file: `sb128_EAPCI${size}M.sf3`, engines: ['fluidsynth'] });
 export const soundFonts = [
-  { id: 'pci128.sf2', name: 'PCI 128 SF2 (2 MB)', label: 'Sound Blaster PCI 128 · 2 MB SF2', file: 'pci128.sf2' },
-  { id: 'TimGM6mb', name: 'TimGM6mb', label: 'TimGM6mb · open General MIDI SF2', source: 'assets/TimGM6mb.sf2.br' },
+  { id: 'pci128.sf2', name: 'PCI 128 SF2 (2 MB)', label: 'Sound Blaster PCI 128 · 2 MB SF2', file: 'pci128.sf2', engines: SF2_ENGINES },
+  ecwFont(2), ecwFont(4), ecwFont(8),
+  { id: 'TimGM6mb', name: 'TimGM6mb', label: 'TimGM6mb · open General MIDI SF2', source: 'assets/TimGM6mb.sf2.br', engines: SF2_ENGINES },
 ];
 /** The gain trim of a SoundFont on an engine, keyed engine:font in card-loudness.json. */
 export const soundFontTrimDb = (engine, font) => baseTrimDb(`${engine}:${font}`);
-for (const engine of SF2_ENGINES) for (const font of soundFonts) soundFontTrimDb(engine, font.id);
+for (const font of soundFonts) for (const engine of font.engines) soundFontTrimDb(engine, font.id);
 /** What useSoundFont takes for the SoundFont with id: the checked bytes of a card file, or the bundled file's URL. */
 export async function soundFontSource(id, progress, warn) {
   const font = soundFonts.find(f => f.id === id);

@@ -52,6 +52,10 @@ def entry(path):
     if name.lower() == 'pci128.sf2':
         manufacturer, model, year = DEVICES['sb-pci128']
         return {'manufacturer': manufacturer, 'year': year, 'model': f'{model}, 2GMGSMT SoundFont'}
+    if name.lower().endswith('.sf3'):
+        manufacturer, model, year = DEVICES['sb-pci128']
+        size = re.search(r'(\d+)M', name)
+        return {'manufacturer': manufacturer, 'year': year, 'model': f'{model}, {size[1] if size else "?"} MB ECW waveset as SF3'}
     if name.upper().endswith('.ECW'):
         data = path.read_bytes()[:0xb0]
         waveset = data[0x60:0xb0].split(b'\0')[0].decode('ascii', 'replace').strip() if data[:4] == b'ECLW' else ''
@@ -80,7 +84,7 @@ def main():
     dirs = [d for d in dirs if str(d) != '--fresh'] or [ROOT / 'profile-assets']
     for directory in dirs:
         for path in sorted(directory.rglob('*')):
-            if not path.is_file() or (path.suffix.lower() not in ('.dspack', '.ecw') and path.name.lower() != 'pci128.sf2'):
+            if not path.is_file() or (path.suffix.lower() not in ('.dspack', '.ecw', '.sf3') and path.name.lower() != 'pci128.sf2'):
                 continue
             if path.suffix.lower() == '.dspack' and not any(path.stem == p or path.stem.startswith(p + '-') for p in DEVICES):
                 continue

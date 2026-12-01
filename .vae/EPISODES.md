@@ -62,3 +62,12 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-01T07:19:40Z s=19f66ca8 DONE fp=d62055c56b7b cov=98.4% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+50)
 2026-12-01T07:41:12Z s=19f66ca8 DONE fp=d83d96677f0e cov=98.4% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+50)
 2026-12-01T07:43:42Z s=19f66ca8 DONE fp=0e3fceca44e1 cov=98.4% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+48)
+2026-12-01T08:22:57Z s=19f66ca8 DONE fp=a04b8b0f13ca cov=98.5% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+60)
+2026-12-01T08:22:57Z s=19f66ca8 FINDING src/amp.ts:NoteGate.message learn=test: tests/amp.test.ts asserts the gate stays open after CC 123 under a held pedal and closes on CC 120.
+2026-12-01T08:22:57Z s=19f66ca8 FINDING src/synth.ts:MidiSynth.setAmpEnvelope learn=none: MidiSynth needs a browser AudioWorklet; the e2e awaits the call inside try, which cannot tell a throw from a rejection, and a probe-only check would pin no furt
+2026-12-01T09:17:22Z s=19f66ca8 DONE fp=39bb51b61d34 cov=98.5% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+68)
+2026-12-01T09:17:22Z s=19f66ca8 FINDING scripts/ecw-to-sf3.py:Font.write (INFO strings) learn=test: tests/ecw-sf3.test.ts loads all three committed SF3s on FluidSynth.
+2026-12-01T09:17:22Z s=19f66ca8 FINDING scripts/ecw-to-sf3.py:fitted_volume learn=test: tests/ecw-sf3.test.ts bounds each case's level against the core within 6 dB of the median, program 124 included; the full comparison is scripts/ecw-sf3-compare.
+2026-12-01T09:17:22Z s=19f66ca8 FINDING docs/app.js:showVolume learn=test: scripts/fx-e2e.mjs mutes, checks the knob at 0, unmutes and checks it is back at 75 %.
+2026-12-01T10:27:11Z s=19f66ca8 DONE fp=23b59947c4a9 cov=98.5% paths=ARCH.md,CHANGELOG.md,Makefile,README.md(+68)
+2026-12-01T10:27:11Z s=19f66ca8 FINDING README.md:47 (baseTrimDb example) learn=none: A wording slip in one sentence; no rule kind can tell a stale 'default' claim from a true one.

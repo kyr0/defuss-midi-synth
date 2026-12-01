@@ -1,5 +1,5 @@
-import { M as MidiStream, f as finite, i as integer, n as normalizeOptions, s as selectEngine, r as readBytes, a as isNativeProfile, b as nativePart, m as moduleKey, c as isSoundFontEngine, d as soundFontBytes, e as isSynthProfile, w as withProfileSources, p as packEvent, g as checkSoundFontEngine, S as SOUNDFONT_ASSET, h as engineKind, j as bankBytes, k as inputBytes, O as OPERAND_MAX, l as MAX_SONG_BYTES } from './profile-store-BtVhdV8v.js';
-export { G as GM_PROGRAMS, o as MidiParser, P as PROFILE_DESCRIPTORS, q as SYNTH_PROFILES, t as createProfileStore, u as isReset, v as openProfileStore } from './profile-store-BtVhdV8v.js';
+import { M as MidiStream, f as finite, i as integer, n as normalizeOptions, s as selectEngine, r as readBytes, a as isNativeProfile, b as nativePart, m as moduleKey, c as isSoundFontEngine, d as soundFontBytes, e as isSynthProfile, w as withProfileSources, p as packEvent, g as checkSoundFontEngine, S as SOUNDFONT_ASSET, h as engineKind, j as ampEnvelope, k as bankBytes, l as inputBytes, O as OPERAND_MAX, o as MAX_SONG_BYTES } from './profile-store-B-9vrgOL.js';
+export { G as GM_PROGRAMS, q as MidiParser, P as PROFILE_DESCRIPTORS, t as SYNTH_PROFILES, u as createProfileStore, v as isReset, x as openProfileStore } from './profile-store-B-9vrgOL.js';
 
 class MidiSynth {
   constructor(context, node, info, base, owned, timeout, options) {
@@ -286,6 +286,11 @@ class MidiSynth {
     integer(bank, 0, 78, "FM bank");
     this.current = await this.request("setFmBank", [bank]);
     return this.current;
+  }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none. Checked here, so a RangeError comes before the
+   *  audio thread hears it. */
+  async setAmpEnvelope(envelope) {
+    await this.request("setAmp", [envelope && ampEnvelope(envelope)]);
   }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl); a rejected file keeps the bank. */

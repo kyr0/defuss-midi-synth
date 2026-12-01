@@ -1,5 +1,5 @@
-import { g as EngineKind, k as Preset, E as EngineOptions, c as SynthInfo, f as SoundFontEngine, M as MidiLoadOptions, h as PlaybackInfo, v as PackedEvent, R as RenderStats, S as SynthProfile, P as ProfileSourceMap, a as SoundFontSource, b as ProgressListener, d as ProfileSources, B as BankSource, T as TimedEvent } from './profile-store-DktSSLIo.js';
-export { F as FmInfo, L as LoadProgress, j as PROFILE_DESCRIPTORS, l as ProfileAvailability, m as ProfileDescriptor, n as ProfileStorage, o as ProfileStorageFile, p as ProfileStore, q as ProfileUserAssets, r as SYNTH_PROFILES, s as StoredProfileSources, e as SynthEvent, t as createProfileStore, u as openProfileStore } from './profile-store-DktSSLIo.js';
+import { g as EngineKind, k as Preset, E as EngineOptions, c as SynthInfo, f as SoundFontEngine, M as MidiLoadOptions, h as PlaybackInfo, A as AmpEnvelope, v as PackedEvent, R as RenderStats, S as SynthProfile, P as ProfileSourceMap, a as SoundFontSource, b as ProgressListener, d as ProfileSources, B as BankSource, T as TimedEvent } from './profile-store-BAANyWc5.js';
+export { F as FmInfo, L as LoadProgress, j as PROFILE_DESCRIPTORS, l as ProfileAvailability, m as ProfileDescriptor, n as ProfileStorage, o as ProfileStorageFile, p as ProfileStore, q as ProfileUserAssets, r as SYNTH_PROFILES, s as StoredProfileSources, e as SynthEvent, t as createProfileStore, u as openProfileStore } from './profile-store-BAANyWc5.js';
 
 /** A synthesizer the engine drives: complete MIDI channel messages in, planar Float32 PCM out. */
 interface Voices {
@@ -51,6 +51,9 @@ declare class Engine {
     private loop;
     /** The velocity of each note the file holds now (channel * 128 + note), so a new engine strikes it again. */
     private readonly held;
+    /** The notes that sound, for the output amp's gate; null amp: the output passes unchanged. */
+    private readonly gate;
+    private amp;
     /** Starts with voices, made from options by SoundFontVoices or FmVoices. */
     constructor(voices: Voices, options?: EngineOptions);
     /** An engine with TinySoundFont on instance (midi-synth.wasm) and the SoundFont 2 file soundfont. */
@@ -102,6 +105,9 @@ declare class Engine {
     stop(): void;
     /** Ends every sound at once; queued and file events still follow. */
     panic(): void;
+    /** Sets the output amp's ADSR (amp.ts), or null for none. A change keeps the amp's level and stage, so a tweak does
+     *  not fade a playing song in again; switched on while notes sound, it starts at the sustain level. */
+    setAmp(envelope: AmpEnvelope | null): void;
     /** Moves the file to seconds: resets the channels and applies every non-note message before that time. */
     seek(seconds: number): void;
     /** Sets the file's playback rate, 0.25 to 4: 2 plays it twice as fast at the same pitch. */
@@ -244,6 +250,8 @@ declare class OfflineSynth {
     /** Selects the embedded bank (0 to 78, numbered as libADLMIDI's banks.ini) of every loaded FM engine: fm, sb16-opl3
      *  and sb16-cqm. */
     setFmBank(bank: number): SynthInfo;
+    /** The output amp's ADSR (amp.ts) on every engine, or null for none; a RangeError names a field out of range. */
+    setAmpEnvelope(envelope: AmpEnvelope | null): void;
     /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
      *  URL relative to baseUrl). */
     loadFmBank(source: BankSource): Promise<SynthInfo>;
@@ -267,5 +275,5 @@ declare class OfflineSynth {
 /** Encode signed 16-bit stereo RIFF/WAVE. Inputs remain untouched. */
 declare function encodeWav(pcm: StereoPcm): Uint8Array;
 
-export { BankSource, EngineKind, EngineOptions, MidiLoadOptions, OfflineSynth, PackedEvent, PlaybackInfo, Preset, ProfileSourceMap, ProfileSources, ProgressListener, RenderStats, SoundFontEngine, SoundFontSource, SynthInfo, SynthProfile, TimedEvent, encodeWav };
+export { AmpEnvelope, BankSource, EngineKind, EngineOptions, MidiLoadOptions, OfflineSynth, PackedEvent, PlaybackInfo, Preset, ProfileSourceMap, ProfileSources, ProgressListener, RenderStats, SoundFontEngine, SoundFontSource, SynthInfo, SynthProfile, TimedEvent, encodeWav };
 export type { OfflineOptions, StereoPcm };

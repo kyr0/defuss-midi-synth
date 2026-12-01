@@ -122,22 +122,30 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
   const ENGINE_NAMES = { 'sb16-opl3': 'Sound Blaster 16 (OPL3)', 'sb16-cqm': 'Sound Blaster 16 (CQM)', soundfont: 'TinySoundFont', fluidsynth: 'FluidSynth' };
   const SF2 = new Set(SF2_ENGINES);
   const engineName = (kind, synth) => ENGINE_NAMES[kind] ?? PROFILE_DESCRIPTORS[kind]?.label ?? synth?.info.engine ?? kind;
-  const defaultVariant = cards.find(card => card.id === 'sb128').variants[0];
-  let engineKind = defaultVariant.kind;
+  // The page's sound before the user picks one (the human's choice of 2026-12-01): the PCI 128's SF2 on FluidSynth.
+  const DEFAULT_FONT = 'pci128.sf2', DEFAULT_ENGINE = 'fluidsynth';
+  let engineKind = DEFAULT_ENGINE;
   const lastVariant = new Map(cards.map(card => [card.id, card.variants[0]]));
   const loaded = new Map(), packs = {};
   function remember(variant, sources) {
     if (sources?.assets) packs[variant.kind] = sources;
     loaded.set(variant.kind, variant);
   }
-  async function start(variant = defaultVariant) {
+  /** Starts audio once, on variant's card or, without one, with the default SoundFont; resolves with the synthesizer. */
+  async function start(variant) {
     let sources, initialized = false;
     const synth = await startAudio(async () => {
       initialized = true;
+      if (!variant) {
+        const source = await soundFontSource(DEFAULT_FONT, progress, storageWarning);
+        useFont(source, soundFonts.find(f => f.id === DEFAULT_FONT).name);
+        return { engine: DEFAULT_ENGINE, soundfont: source };
+      }
       sources = await cardSources(variant, progress, storageWarning);
       return { engine: variant.kind, profileSources: sources?.assets ? { [variant.kind]: sources } : undefined };
     });
-    if (initialized) remember(variant, sources);
+    if (initialized && variant) remember(variant, sources);
+    else if (initialized) { sf2Fonts.set(DEFAULT_ENGINE, DEFAULT_FONT); sf2Kind = DEFAULT_ENGINE; }
     return synth;
   }
   /** Marks kind's engine as playing: variant's card and toggle, or on an SF2 engine the SoundFont row; trimDb is the gain
@@ -371,7 +379,7 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
       } catch (error) {
         if (current()) {
           $('sf2-engine').value = SF2.has(engineKind) ? engineKind : '';
-          $('sf2-font').value = sf2Fonts.get(sf2Kind) ?? $('sf2-font').value;
+          $('sf2-font').value = sf2Fonts.get(sf2Kind) ?? $('sf2-font').value; fontEngines();
           $('card-status').textContent = error.message; message(error.message);
         }
       } finally { busy.removeAttribute('aria-busy'); }
@@ -392,14 +400,23 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
       return synth;
     });
   }
-  // The SoundFont row: a SoundFont (the PCI 128's, TimGM6mb or the user's file) on TinySoundFont or FluidSynth. Each
+  // The SoundFont row: a SoundFont (the PCI 128's SF2 or ECW SF3s, TimGM6mb or the user's file) on TinySoundFont or FluidSynth. Each
   // engine keeps the SoundFont it loaded last (sf2Fonts), so a switch back loads nothing.
   const sf2Fonts = new Map();
   let sf2Kind = 'soundfont';
   $('sf2-font').replaceChildren(...soundFonts.map(font => new Option(font.label, font.id)),
     Object.assign(new Option('Your SoundFont file', 'custom'), { hidden: true, disabled: true }));
-  /** Plays the SoundFont chosen in the row on kind's engine; without an engine chosen, on the one that played last. */
+  /** The engines that play the row's SoundFont, the others disabled in the engine list (TinySoundFont plays no SF3). */
+  function fontEngines(font = $('sf2-font').value) {
+    const engines = soundFonts.find(f => f.id === font)?.engines ?? SF2_ENGINES;
+    for (const option of $('sf2-engine').options) if (option.value) option.disabled = !engines.includes(option.value);
+    return engines;
+  }
+  /** Plays the SoundFont chosen in the row on kind's engine; without an engine chosen, on the one that played last. An
+   *  engine that cannot play the SoundFont gives way to one that can. */
   function selectSoundFont(kind = $('sf2-engine').value || sf2Kind, font = $('sf2-font').value) {
+    const engines = fontEngines(font);
+    if (!engines.includes(kind)) kind = engines.at(-1);
     return serialize($('sf2-player'), async current => {
       const source = font === 'custom' ? userFont() : await soundFontSource(font, progress, storageWarning);
       if (!current()) return;
@@ -427,7 +444,9 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
     }
     return tile;
   }));
-  markEngine(engineKind, defaultVariant);
+  $('sf2-font').value = DEFAULT_FONT; fontEngines();
+  useFont(undefined, soundFonts.find(f => f.id === DEFAULT_FONT).name);
+  markEngine(DEFAULT_ENGINE, undefined, soundFontTrimDb(DEFAULT_ENGINE, DEFAULT_FONT));
   showAlbum(album);
 
   // The visualizer: Bergium's Butterchurn pipeline, on by default, rotating through the presets of
@@ -532,10 +551,11 @@ export async function createPlayer({ startAudio, readWasm, startOutput, analyser
     engineShown(synth) {
       const kind = synth.info.kind;
       if (SF2.has(kind)) {
-        // The user's SoundFont file now plays on kind's engine.
+        // The user's new SoundFont file now plays on kind's engine; an engine holding an earlier file must load it anew.
+        for (const [engine, font] of sf2Fonts) if (font === 'custom') sf2Fonts.delete(engine);
         sf2Fonts.set(kind, 'custom'); sf2Kind = kind;
         const custom = $('sf2-font').querySelector('option[value="custom"]');
-        custom.hidden = custom.disabled = false; $('sf2-font').value = 'custom';
+        custom.hidden = custom.disabled = false; $('sf2-font').value = 'custom'; fontEngines();
         markEngine(kind, undefined, 0); showBank(synth); return;
       }
       const variant = FM.has(kind) ? cards.find(card => card.id === 'sb16').variants.find(v => v.kind === kind) : loaded.get(kind);

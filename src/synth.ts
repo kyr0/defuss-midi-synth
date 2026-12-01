@@ -2,6 +2,7 @@ import { moduleKey, nativePart, type EnginePart } from './profile-assets.ts';
 import { isNativeProfile, isSynthProfile, selectEngine, withProfileSources, type SynthProfile, type ProfileSources, type ProfileSourceMap } from './profiles.ts';
 import { bankBytes, readBytes, SOUNDFONT_ASSET, soundFontBytes, type BankSource, type SoundFontSource } from './assets.ts';
 import { MidiStream } from './parser.ts';
+import { ampEnvelope, type AmpEnvelope } from './amp.ts';
 import { checkSoundFontEngine, isSoundFontEngine, engineKind, finite, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OPERAND_MAX, packEvent, type EngineKind, type EngineOptions, type SoundFontEngine, type MidiLoadOptions, type PlaybackInfo, type ProgressListener, type RenderStats, type SynthEvent, type SynthInfo, type TimedEvent } from './types.ts';
 
 export interface SynthOptions extends Omit<EngineOptions, 'sampleRate'> {
@@ -229,6 +230,11 @@ export class MidiSynth {
     integer(bank, 0, 78, 'FM bank');
     this.current = await this.request<SynthInfo>('setFmBank', [bank]);
     return this.current;
+  }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none. Checked here, so a RangeError comes before the
+   *  audio thread hears it. */
+  async setAmpEnvelope(envelope: AmpEnvelope | null): Promise<void> {
+    await this.request('setAmp', [envelope && ampEnvelope(envelope)]);
   }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl); a rejected file keeps the bank. */
