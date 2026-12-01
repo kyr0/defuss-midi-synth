@@ -1,25 +1,32 @@
 import { MidiSynth } from './synth/index.js';
-import { coreReader, pciSoundFontLabel } from './sound-cards.js';
+import { coreReader } from './sound-cards.js';
 import { createPlayer } from './player.js';
-import { createFx, fxSettings } from './fx.js';
+import { ampSettings, createFx, fxSettings, initFxControls, showPreset } from './fx.js';
 import { meterOutput } from './audio-meter.js';
 import { createProgress } from './progress.js';
 import { renderWav, save } from './render.js';
 const $ = id => document.getElementById(id);
-let synth, starting, analyser, waveform, fontSource, customFont = false, customBank, player;
+// fontSource and fontName: the SoundFont the SF2 engine plays, the player's default until a choice; a custom one is the
+// user's file.
+let synth, starting, analyser, waveform, fontSource, fontName, customFont = false, userFont, customBank, player;
 let cardGain = 1, fx, master;
 function updateFx() {
   $('fx-auto-level').disabled = !$('fx-compressor').checked;
-  fx?.update(fxSettings());
+  const settings = fxSettings();
+  fx?.update(settings);
+  showPreset(settings);
+  synth?.setAmpEnvelope(ampSettings()).catch(error => message(error.message));
 }
-$('fx').addEventListener('input', updateFx);
+initFxControls(updateFx);
+// The preset list applies its preset on change; its own input event would mark the old one again first.
+$('fx').addEventListener('input', event => { if (event.target.id !== 'fx-preset') updateFx(); });
 $('fx').addEventListener('envelope-change', updateFx);
 function applyOutputGain() {
   if (!master) return;
   if (synth) synth.output.gain.setTargetAtTime(cardGain, master.context.currentTime, 0.01);
   master.gain.setTargetAtTime(Number($('gain').value) / 100, master.context.currentTime, 0.01);
 }
-const soundFontName = () => customFont ? 'Your SoundFont file' : pciSoundFontLabel;
+const soundFontName = () => customFont ? 'Your SoundFont file' : fontName;
 const progress = createProgress($('load-progress'));
 function storageWarning(reason) { $('card-status').textContent = `Browser cache unavailable: ${reason}`; }
 const readWasm = coreReader(progress, storageWarning);
@@ -51,7 +58,8 @@ const FM_KINDS = ['fm', 'sb16-opl3', 'sb16-cqm'];
 function showEngine(info) {
   $('engine-label').textContent = FM_KINDS.includes(info.kind)
     ? `LIBADLMIDI / NUKED ${info.kind === 'sb16-cqm' ? 'CQM' : 'OPL3'} · ${info.fm.bank < 0 ? 'WOPL FILE' : `BANK ${info.fm.bank}`}`
-    : info.kind === 'soundfont' ? `TINYSOUNDFONT / ${customFont ? 'YOUR SOUNDFONT' : pciSoundFontLabel}` : info.engine.toUpperCase();
+    : info.kind === 'soundfont' || info.kind === 'fluidsynth'
+      ? `${info.kind === 'fluidsynth' ? 'FLUIDSYNTH' : 'TINYSOUNDFONT'} / ${customFont ? 'YOUR SOUNDFONT' : fontName.toUpperCase()}` : info.engine.toUpperCase();
 }
 async function applyPreset() {
   releaseKeys();
@@ -65,7 +73,7 @@ async function applyPreset() {
  *  WOPL file, the SoundFont, and the selected card's pack and core. */
 function sound(album) {
   const info = synth.info, own = FM_KINDS.includes(info.kind) && info.fm.bank < 0, pack = player?.packs[info.kind];
-  return { engine: info.kind, fmBank: own ? 0 : album?.fm?.bank ?? Math.max(0, info.fm?.bank ?? 0), bank: own ? customBank : undefined, soundfont: fontSource, readWasm, cardGain, fx: fxSettings(),
+  return { engine: info.kind, fmBank: own ? 0 : album?.fm?.bank ?? Math.max(0, info.fm?.bank ?? 0), bank: own ? customBank : undefined, soundfont: fontSource, readWasm, cardGain, fx: fxSettings(), amp: ampSettings(),
     profileSources: pack ? { [info.kind]: pack } : undefined };
 }
 let outputReady;
@@ -74,7 +82,7 @@ function startOutput() {
     const context = new AudioContext({ latencyHint: 'interactive' });
     try {
       await context.resume();
-      fx = await createFx(context, fxSettings());
+      fx = await createFx(context, fxSettings(), { compressorView: $('fx-comp'), limitOutput: true });
       fx.update(fxSettings());
       master = context.createGain();
       fx.output.connect(master).connect(context.destination);
@@ -106,6 +114,7 @@ function startAudio(initial) {
         ...options, connect: false, readWasm, timeoutMs: 120000, onProgress: progress });
       synth.output.connect(fx.input);
       applyOutputGain();
+      await synth.setAmpEnvelope(ampSettings());
       listBanks(synth.info); showEngine(synth.info); $('controls').disabled = false; $('led').classList.add('on');
       $('rate').textContent = `${context.sampleRate.toLocaleString()} Hz · STEREO`; $('power').textContent = 'Audio enabled';
       await applyPreset(); message(`Ready: ${synth.info.engine}.`); draw();
@@ -121,15 +130,15 @@ function startAudio(initial) {
 }
 player = await createPlayer({
   startAudio, startOutput, readWasm,
-  soundFontName,
-  cardFont(bytes) { fontSource = bytes; customFont = false; },
+  soundFontName, userFont: () => userFont,
+  useFont(source, name) { fontSource = source; customFont = name === undefined; if (name !== undefined) fontName = name; },
   storageWarning,
   sound,
   progress,
   analyser: () => analyser,
   message,
   setCardGain(value) { cardGain = value; applyOutputGain(); },
-  setVolume(value) { $('gain').value = String(Math.round(value * 100)); $('gain-value').value = `${$('gain').value}%`; applyOutputGain(); },
+  setVolume(value) { showVolume(value, 'player'); },
   async engineChanged(info) {
     showEngine(info);
     listBanks(info, Number($('bank').value), Number($('program').value));
@@ -143,7 +152,23 @@ $('power').disabled = false;
 $('bank').onchange = run(async () => { listPrograms(synth.info); await applyPreset(); });
 $('program').onchange = run(applyPreset);
 $('velocity').oninput = () => { $('velocity-value').value = $('velocity').value; };
-$('gain').oninput = () => { $('gain-value').value = `${$('gain').value}%`; applyOutputGain(); player.volumeChanged(Number($('gain').value) / 100); };
+/** The master volume (0 to 1), shown by three controls: the keyboard's OUTPUT slider, the player's volume slider and
+ *  the Amp's Output knob; from names the one that set it, which needs no update. */
+let showingVolume = false;
+function showVolume(value, from) {
+  if (from !== 'gain') $('gain').value = String(Math.round(value * 100));
+  $('gain-value').value = `${$('gain').value}%`;
+  const knob = globalThis.df$?.shadcn?.knob;
+  // The knob's own input event, if setting it sends one, must not count as the user's change (it would unmute).
+  if (from !== 'knob' && knob && Math.abs(knob.value($('fx-output')) - value) > .001) {
+    showingVolume = true;
+    try { knob.value($('fx-output'), value); } finally { showingVolume = false; }
+  }
+  if (from !== 'player') player.volumeChanged(value);
+  applyOutputGain();
+}
+$('gain').oninput = () => showVolume(Number($('gain').value) / 100, 'gain');
+$('fx-output').addEventListener('input', () => { if (!showingVolume) showVolume($('fx-output').valueAsNumber, 'knob'); });
 function demoScore(start, channel) {
   const notes = [60,64,67,72,71,67,64,62,57,60,64,69,67,64,62,60];
   return notes.flatMap((note, i) => [
@@ -297,10 +322,12 @@ $('file').onchange = run(async () => {
   const name = file.name.toLowerCase().replace(/\.br$/, ''), reading = file.arrayBuffer();
   let startedWithFont = false;
   let audio;
-  if (name.endsWith('.sf2')) {
+  // SF3 (Ogg Vorbis samples) decodes on FluidSynth only; an SF2 opens on the SoundFont engine playing, else TinySoundFont.
+  const font = /\.sf[23]$/.test(name), sf3 = name.endsWith('.sf3');
+  if (font) {
     audio = startAudio(async () => {
       startedWithFont = true;
-      return { engine: 'soundfont', soundfont: await reading };
+      return { engine: sf3 ? 'fluidsynth' : 'soundfont', soundfont: await reading };
     });
   } else if (name.endsWith('.wopl')) {
     audio = startAudio(() => ({ engine: 'sb16-opl3' }));
@@ -308,9 +335,9 @@ $('file').onchange = run(async () => {
     return player.playFile(file.name, reading);
   }
   const [data] = await Promise.all([reading, audio]);
-  if (name.endsWith('.sf2')) {
+  if (font) {
     message('Loading SoundFont…');
-    const info = startedWithFont ? synth.info : await synth.useSoundFont(data); fontSource = data; customFont = true;
+    const info = startedWithFont ? synth.info : await synth.useSoundFont(data, sf3 || synth.info.kind === 'fluidsynth' ? 'fluidsynth' : 'soundfont'); fontSource = userFont = data; customFont = true;
     listBanks(info); showEngine(info); player.engineShown(synth); await applyPreset(); message(`SoundFont loaded: ${info.presets.length} presets.`);
   } else if (name.endsWith('.wopl')) {
     message('Loading FM bank…');

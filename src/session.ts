@@ -1,6 +1,6 @@
 import { type Engine } from './engine.ts';
 import { EventQueue } from './queue.ts';
-import { integer, OP, type PackedEvent, type RenderStats } from './types.ts';
+import { integer, OP, type PackedEvent, type SoundFontEngine, type RenderStats } from './types.ts';
 
 /** TinySoundFont updates envelopes, filters and LFOs once per block of up to 64 frames from the start of each render
  *  call (TSF_RENDER_EFFECTSAMPLEBLOCK). Splitting every render at multiples of 64 output frames keeps the PCM the
@@ -17,6 +17,12 @@ export class RenderSession {
   constructor(readonly engine: Engine, capacity = 8192) { this.queue = new EventQueue(capacity); }
   /** Adds a batch atomically; sysex events take their messages from payloads (packEvent). */
   schedule(events: readonly PackedEvent[], payloads?: readonly Uint8Array[]): void { this.queue.pushBatch(events, payloads); }
+  loadSoundFont(bytes: Uint8Array, kind: SoundFontEngine = 'soundfont'): void {
+    // TinySoundFont historically clears on an attempted replacement. FluidSynth commits on success.
+    if (kind === 'soundfont') this.clear();
+    this.engine.loadSoundFont(bytes, kind);
+    if (kind === 'fluidsynth') this.clear();
+  }
   clear(): void { this.queue.clear(); }
   stats(): RenderStats { return { frame: this.frame, queuedEvents: this.queue.size, lateEvents: this.lateEvents }; }
   process(left: Float32Array, right: Float32Array, startFrame = this.frame): void {

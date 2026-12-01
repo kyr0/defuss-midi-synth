@@ -1,7 +1,18 @@
 import { isSynthProfile, type SynthProfile } from './profiles.ts';
 export type { SynthProfile } from './profiles.ts';
-/** The two synthesizers: TinySoundFont with a General MIDI SoundFont, or libADLMIDI on emulated OPL3 FM chips. */
-export type EngineKind = SynthProfile | 'fm';
+/** The engines that play SF2 files: TinySoundFont ('soundfont', also a profile) and FluidSynth. Each keeps its own
+ *  SoundFont, so useSoundFont and loadSoundFont name the one they change. */
+export type SoundFontEngine = 'soundfont' | 'fluidsynth';
+/** Every engine: the profiles, the legacy multi-chip FM engine and FluidSynth. FluidSynth is no profile, because no
+ *  card is modelled by it; info.profile stays unset for it. */
+export type EngineKind = SynthProfile | 'fm' | 'fluidsynth';
+export function isSoundFontEngine(kind: unknown): kind is SoundFontEngine {
+  return kind === 'soundfont' || kind === 'fluidsynth';
+}
+/** Rejects a kind no SoundFont loads into before a download starts. */
+export function checkSoundFontEngine(kind: unknown): asserts kind is SoundFontEngine {
+  if (!isSoundFontEngine(kind)) throw new RangeError('Expected a SoundFont engine');
+}
 export interface EngineOptions {
   sampleRate?: number;
   /** SoundFont engine: voices preallocated; beyond them a new note steals the voice furthest into its release. */
@@ -102,7 +113,7 @@ export function normalizeOptions(options: EngineOptions = {}): Required<EngineOp
   };
 }
 export function engineKind(kind: unknown): EngineKind {
-  if (kind !== 'fm' && !isSynthProfile(kind)) throw new RangeError('Unknown synthesizer engine');
+  if (kind !== 'fm' && kind !== 'fluidsynth' && !isSynthProfile(kind)) throw new RangeError('Unknown synthesizer engine');
   return kind;
 }
 /** Whether length bytes of bytes from offset are one system exclusive message: F0, data bytes below 80h, F7, at most

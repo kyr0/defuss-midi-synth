@@ -188,6 +188,53 @@ function isSynthProfile(value) {
   return typeof value === "string" && Object.hasOwn(PROFILE_DESCRIPTORS, value);
 }
 
+// src/reactor.ts
+function instantiateReactor(module, label = "profile") {
+  let memory;
+  const data = () => {
+    if (!memory) throw new Error(`Native ${label} must be a reactor without a start function`);
+    return new DataView(memory.buffer);
+  };
+  const wasi = {
+    proc_exit: (code) => {
+      throw new Error(`Native ${label} exited (${code})`);
+    },
+    environ_sizes_get: (count, size) => {
+      const d = data();
+      d.setUint32(count, 0, true);
+      d.setUint32(size, 0, true);
+      return 0;
+    },
+    environ_get: () => 0,
+    fd_close: () => 8,
+    // EBADF: no host file descriptors
+    fd_seek: () => 70,
+    // ESPIPE
+    fd_write: (fd, iovs, count, written) => {
+      if (fd !== 1 && fd !== 2) return 8;
+      const d = data();
+      let total = 0;
+      if (count < 0 || count > 4096 || iovs < 0 || iovs + 8 * count > d.byteLength || written < 0 || written + 4 > d.byteLength) return 21;
+      for (let i = 0; i < count; i++) {
+        const p = d.getUint32(iovs + 8 * i, true), n = d.getUint32(iovs + 8 * i + 4, true);
+        if (p + n > d.byteLength || total + n > 4294967295) return 21;
+        total += n;
+      }
+      d.setUint32(written, total, true);
+      return 0;
+    }
+  };
+  const imports = { env: { emscripten_notify_memory_growth: () => void 0 }, wasi_snapshot_preview1: wasi };
+  for (const entry of WebAssembly.Module.imports(module)) {
+    const ns = imports[entry.module];
+    if (entry.kind !== "function" || !ns || !Object.hasOwn(ns, entry.name)) throw new Error(`Unsupported ${label} import ${entry.module}.${entry.name}`);
+  }
+  const instance = new WebAssembly.Instance(module, imports);
+  if (!(instance.exports.memory instanceof WebAssembly.Memory)) throw new Error(`Native ${label} exports no memory`);
+  memory = instance.exports.memory;
+  return instance;
+}
+
 // src/profile-voices.ts
 var MAX_PROFILE_ASSET_BYTES = 128 * 1024 * 1024;
 var PROFILE_ABI = 2;
@@ -354,51 +401,6 @@ var NativeProfileVoices = class {
     }
   }
 };
-function instantiateProfile(module) {
-  let memory;
-  const data = () => {
-    if (!memory) throw new Error("Native profile must be a reactor without a start function");
-    return new DataView(memory.buffer);
-  };
-  const wasi = {
-    proc_exit: (code) => {
-      throw new Error(`Native profile exited (${code})`);
-    },
-    environ_sizes_get: (count, size) => {
-      const d = data();
-      d.setUint32(count, 0, true);
-      d.setUint32(size, 0, true);
-      return 0;
-    },
-    environ_get: () => 0,
-    fd_close: () => 8,
-    // EBADF: no host file descriptors
-    fd_seek: () => 70,
-    // ESPIPE
-    fd_write: (fd, iovs, count, written) => {
-      if (fd !== 1 && fd !== 2) return 8;
-      const d = data();
-      let total = 0;
-      if (count < 0 || count > 4096 || iovs < 0 || iovs + 8 * count > d.byteLength || written < 0 || written + 4 > d.byteLength) return 21;
-      for (let i = 0; i < count; i++) {
-        const p = d.getUint32(iovs + 8 * i, true), n = d.getUint32(iovs + 8 * i + 4, true);
-        if (p + n > d.byteLength || total + n > 4294967295) return 21;
-        total += n;
-      }
-      d.setUint32(written, total, true);
-      return 0;
-    }
-  };
-  const imports = { env: { emscripten_notify_memory_growth: () => void 0 }, wasi_snapshot_preview1: wasi };
-  for (const entry of WebAssembly.Module.imports(module)) {
-    const ns = imports[entry.module];
-    if (entry.kind !== "function" || !ns || !Object.hasOwn(ns, entry.name)) throw new Error(`Unsupported profile import ${entry.module}.${entry.name}`);
-  }
-  const instance = new WebAssembly.Instance(module, imports);
-  if (!(instance.exports.memory instanceof WebAssembly.Memory)) throw new Error("Profile exports no memory");
-  memory = instance.exports.memory;
-  return instance;
-}
 
 // src/fm-banks.ts
 var FM_BANK_NAMES = Object.freeze([
@@ -524,7 +526,7 @@ function normalizeOptions(options = {}) {
   };
 }
 function engineKind(kind) {
-  if (kind !== "fm" && !isSynthProfile(kind)) throw new RangeError("Unknown synthesizer engine");
+  if (kind !== "fm" && kind !== "fluidsynth" && !isSynthProfile(kind)) throw new RangeError("Unknown synthesizer engine");
   return kind;
 }
 function isSysEx(bytes, offset = 0, length = bytes.length - offset) {
@@ -909,8 +911,8 @@ function parseMus(bytes) {
         break;
       }
       case 2: {
-        const bend = r.u8() * 64;
-        push(224, bend & 127, bend >> 7);
+        const bend2 = r.u8() * 64;
+        push(224, bend2 & 127, bend2 >> 7);
         break;
       }
       case 3: {
@@ -933,6 +935,135 @@ function parseMus(bytes) {
   }
   return { title: "", duration: tick / MUS_RATE, times: Float64Array.from(times), messages: Uint32Array.from(messages), sysex: /* @__PURE__ */ new Map() };
 }
+
+// src/amp.ts
+var MAX_TIME = 32;
+function ampEnvelope(envelope) {
+  const field = (key, min, max, fallback) => {
+    const value = envelope[key] ?? fallback;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw new RangeError(`amp ${key} must be a number in [${min}, ${max}]`);
+    return value;
+  };
+  return {
+    attack: field("attack", 0, MAX_TIME),
+    decay: field("decay", 0, MAX_TIME),
+    sustain: field("sustain", 0, 1),
+    release: field("release", 0, MAX_TIME),
+    attackCurve: field("attackCurve", -1, 1, 0),
+    decayCurve: field("decayCurve", -1, 1, 0),
+    releaseCurve: field("releaseCurve", -1, 1, 0)
+  };
+}
+function bend(t, curve) {
+  const k = curve * 8;
+  return Math.abs(k) < 1e-4 ? t : (1 - Math.exp(-k * t)) / (1 - Math.exp(-k));
+}
+var NoteGate = class {
+  down = new Uint8Array(16 * 128);
+  held = new Uint8Array(16 * 128);
+  pedal = new Uint8Array(16);
+  count = 0;
+  get open() {
+    return this.count > 0;
+  }
+  /** Status byte and data bytes of a channel message; MIDI_RESET (0xff) and anything else are ignored by the caller. */
+  message(status, data1, data2) {
+    const kind = status & 240, channel = status & 15, key = channel << 7 | data1 & 127;
+    if (kind === 144 && data2 > 0) {
+      if (!this.down[key] && !this.held[key]) this.count++;
+      this.down[key] = 1;
+      this.held[key] = 0;
+    } else if (kind === 128 || kind === 144) {
+      if (!this.down[key]) return;
+      this.down[key] = 0;
+      if (this.pedal[channel]) this.held[key] = 1;
+      else this.count--;
+    } else if (kind === 176 && data1 === 64) {
+      this.pedal[channel] = data2 >= 64 ? 1 : 0;
+      if (!this.pedal[channel]) this.release(channel, this.held);
+    } else if (kind === 176 && data1 === 123 && this.pedal[channel]) {
+      for (let key2 = channel << 7; key2 < channel + 1 << 7; key2++) if (this.down[key2]) {
+        this.down[key2] = 0;
+        this.held[key2] = 1;
+      }
+    } else if (kind === 176 && (data1 === 120 || data1 === 123)) {
+      this.release(channel, this.down);
+      this.release(channel, this.held);
+    }
+  }
+  release(channel, notes) {
+    for (let key = channel << 7; key < channel + 1 << 7; key++) if (notes[key]) {
+      notes[key] = 0;
+      this.count--;
+    }
+  }
+  /** Every note ends and every pedal lifts: a reset, a stop, a seek. */
+  clear() {
+    this.down.fill(0);
+    this.held.fill(0);
+    this.pedal.fill(0);
+    this.count = 0;
+  }
+};
+var AmpStage = class {
+  /** open: whether notes sound already, so an amp switched on mid-song starts at the sustain level, not a fade-in. */
+  constructor(envelope, sampleRate2, gate = false) {
+    this.sampleRate = sampleRate2;
+    this.gate = gate;
+    this.envelope = envelope;
+    this.stage = gate ? "sustain" : "idle";
+    this.level = gate ? envelope.sustain : 0;
+  }
+  stage;
+  /** Frames into the stage: counted, not summed in seconds, so a stage ends on its exact frame. */
+  frames = 0;
+  from = 0;
+  level;
+  /** The ADSR; a new one keeps the stage and level reached. */
+  envelope;
+  /** Multiplies frames at..at+n of left and right by the level; open is the gate for these frames. */
+  apply(open, left, right, at, n) {
+    if (open !== this.gate) {
+      this.gate = open;
+      this.stage = open ? "attack" : "release";
+      this.from = this.level;
+      this.frames = 0;
+    }
+    for (let i = at; i < at + n; i++) {
+      const level = this.next();
+      left[i] *= level;
+      right[i] *= level;
+    }
+  }
+  next() {
+    const e = this.envelope, time = this.frames / this.sampleRate;
+    if (this.stage === "attack") {
+      if (time < e.attack) {
+        this.frames++;
+        return this.level = this.from + (1 - this.from) * bend(time / e.attack, e.attackCurve);
+      }
+      this.stage = "decay";
+      this.frames = 0;
+      return this.next();
+    }
+    if (this.stage === "decay") {
+      if (time < e.decay) {
+        this.frames++;
+        return this.level = 1 + (e.sustain - 1) * bend(time / e.decay, e.decayCurve);
+      }
+      this.stage = "sustain";
+    }
+    if (this.stage === "sustain") return this.level = e.sustain;
+    if (this.stage === "release") {
+      if (time < e.release && this.from > 0) {
+        this.frames++;
+        return this.level = this.from * (1 - bend(time / e.release, e.releaseCurve));
+      }
+      this.stage = "idle";
+    }
+    return this.level = 0;
+  }
+};
 
 // src/voices.ts
 var SYNTH_IMPORTS = { env: { emscripten_notify_memory_growth: () => void 0 } };
@@ -975,28 +1106,42 @@ var HeapWriter = class {
     for (let i = 0; i < length; i++) heap[at + i] = bytes[offset + i];
   }
 };
-var SoundFontVoices = class {
-  constructor(instance, soundfont, options) {
+function soundFontVersion(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const id = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.byteLength < 12 || id(0) !== "RIFF" || id(8) !== "sfbk") return 0;
+  for (let at = 12; at + 8 <= bytes.byteLength; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) {
+    if (id(at) !== "LIST" || at + 12 > bytes.byteLength || id(at + 8) !== "INFO") continue;
+    const end = Math.min(bytes.byteLength, at + 8 + view.getUint32(at + 4, true));
+    for (let sub = at + 12; sub + 8 <= end; sub += 8 + view.getUint32(sub + 4, true) + (view.getUint32(sub + 4, true) & 1)) {
+      if (id(sub) === "ifil" && sub + 10 <= end) return view.getUint16(sub + 8, true);
+    }
+  }
+  return 0;
+}
+var Sf2Voices = class {
+  /** sf3: whether the engine decodes SF3's Ogg Vorbis samples. A base parameter, because the constructor loads the
+   *  first SoundFont before a subclass's fields exist. */
+  constructor(instance, soundfont, options, gainDb, sf3 = false) {
     this.options = options;
+    this.gainDb = gainDb;
+    this.sf3 = sf3;
     this.wasm = instance.exports;
     this.wasm._initialize?.();
     this.output = new PlanarOutput(this.wasm.memory, this.wasm.synth_render(0));
     this.load(soundfont);
   }
-  kind = "soundfont";
-  name = SOUNDFONT_ENGINE;
   wasm;
   output;
   list = [];
-  /** The GM Master Volume as an amplitude factor; FFh and the resets return it to 1. */
-  master = 1;
   /** Replaces the SoundFont; a rejected one leaves the loaded SoundFont in place (synth_load parses it first). */
   load(data) {
     const w = this.wasm, bytes = inputBytes(data, MAX_SOUNDFONT_BYTES, "SoundFont length");
+    if (!this.sf3 && soundFontVersion(bytes) === 3) throw new Error("SF3 SoundFonts play on FluidSynth only");
     const at = w.synth_buffer(bytes.byteLength);
     if (!at) throw new Error("SoundFont buffer allocation failed");
     new Uint8Array(w.memory.buffer, at, bytes.byteLength).set(bytes);
-    if (!w.synth_load(at, bytes.byteLength, this.options.sampleRate, SOUNDFONT_GAIN_DB, this.options.maxVoices)) throw new Error("Invalid SoundFont: not an SF2 file, or out of memory");
+    if (!w.synth_load(at, bytes.byteLength, this.options.sampleRate, this.gainDb, this.options.maxVoices)) throw new Error("Invalid SoundFont: not an SF2 file, or out of memory");
     const presets = [];
     for (let i = 0, count = w.synth_preset_count(); i < count; i++) {
       presets.push({ bank: w.synth_preset_bank(i), program: w.synth_preset_program(i), name: text(w.memory, w.synth_preset_name(i), 20).trim() });
@@ -1008,6 +1153,20 @@ var SoundFontVoices = class {
   }
   maxVoices() {
     return this.options.maxVoices;
+  }
+  setPreset(channel, bank, program) {
+    return this.wasm.synth_set_preset(channel, bank, program) === 1;
+  }
+  voices() {
+    return this.wasm.synth_voices();
+  }
+};
+var SoundFontVoices = class extends Sf2Voices {
+  kind = "soundfont";
+  name = SOUNDFONT_ENGINE;
+  master = 1;
+  constructor(instance, font, options) {
+    super(instance, font, options, SOUNDFONT_GAIN_DB);
   }
   message(status, data1, data2) {
     if (status === MIDI_RESET) this.master = 1;
@@ -1024,9 +1183,6 @@ var SoundFontVoices = class {
     const level = masterVolume(bytes, offset, length);
     if (level >= 0) this.master = (level / 16383) ** 3;
   }
-  setPreset(channel, bank, program) {
-    return this.wasm.synth_set_preset(channel, bank, program) === 1;
-  }
   render(left, right, at, n) {
     if (!this.wasm.synth_voices()) {
       left.fill(0, at, at + n);
@@ -1036,10 +1192,44 @@ var SoundFontVoices = class {
     this.wasm.synth_render(n);
     this.output.copy(left, right, at, n, this.master);
   }
-  voices() {
-    return this.wasm.synth_voices();
+  close() {
+  }
+};
+var FluidSynthVoices = class extends Sf2Voices {
+  kind = "fluidsynth";
+  name = "FluidSynth 2.6.3";
+  heap;
+  sysexAt;
+  master = 1;
+  constructor(instance, font, options) {
+    if (options.sampleRate > 96e3) throw new RangeError("FluidSynth supports sample rates from 8000 to 96000 Hz");
+    super(instance, font, options, -14, true);
+    this.heap = new HeapWriter(this.wasm.memory);
+    this.sysexAt = this.wasm.synth_sysex_buffer() >>> 0;
+  }
+  message(status, data1, data2) {
+    if (status === MIDI_RESET) this.master = 1;
+    this.wasm.synth_message(status, data1, data2);
+  }
+  sysex(bytes, offset, length) {
+    const level = masterVolume(bytes, offset, length);
+    if (level >= 0) {
+      this.master = level / 16383;
+      return;
+    }
+    this.heap.write(this.sysexAt, bytes, offset, length);
+    this.wasm.synth_sysex(length);
+    if (isResetMessage(bytes, offset, length)) this.message(MIDI_RESET, 0, 0);
+  }
+  render(left, right, at, n) {
+    this.wasm.synth_render(n);
+    this.output.copy(left, right, at, n, this.master);
+  }
+  silence() {
+    this.wasm.synth_silence();
   }
   close() {
+    this.wasm.synth_close();
   }
 };
 var SOUNDFONT_GAIN_DB = -6;
@@ -1140,7 +1330,6 @@ var Engine = class _Engine {
   options;
   maxFrames = RENDER_BLOCK;
   active;
-  soundfont = null;
   loaded = /* @__PURE__ */ new Map();
   get fm() {
     if (this.active instanceof FmVoices) return this.active;
@@ -1174,6 +1363,9 @@ var Engine = class _Engine {
   loop = false;
   /** The velocity of each note the file holds now (channel * 128 + note), so a new engine strikes it again. */
   held = new Uint8Array(CHANNELS * 128);
+  /** The notes that sound, for the output amp's gate; null amp: the output passes unchanged. */
+  gate = new NoteGate();
+  amp = null;
   /** Starts with voices, made from options by SoundFontVoices or FmVoices. */
   constructor(voices, options = {}) {
     this.options = normalizeOptions({ ...options, engine: voices.kind });
@@ -1196,7 +1388,6 @@ var Engine = class _Engine {
   }
   attach(voices) {
     this.loaded.set(voices.kind, voices);
-    if (voices instanceof SoundFontVoices) this.soundfont = voices;
   }
   ensure() {
     if (!this.active) throw new Error("Synth is disposed");
@@ -1206,7 +1397,7 @@ var Engine = class _Engine {
     const v = this.ensure();
     const engines = [...this.loaded.keys()].sort((a, b) => (a === "soundfont" ? -2 : a === "fm" ? -1 : 0) - (b === "soundfont" ? -2 : b === "fm" ? -1 : 0));
     const fm = v instanceof NativeProfileVoices && v.kind === "sb16-cqm" ? { banks: [...FM_BANK_NAMES], bank: v.bank, chips: 1 } : this.fm?.info();
-    return { engine: v.name, kind: v.kind, ...v.kind === "fm" ? {} : { profile: v.kind }, engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...fm ? { fm } : {} };
+    return { engine: v.name, kind: v.kind, ...v.kind === "fm" || v.kind === "fluidsynth" ? {} : { profile: v.kind }, engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...fm ? { fm } : {} };
   }
   /** The engines loaded so far. */
   has(kind) {
@@ -1252,13 +1443,17 @@ var Engine = class _Engine {
     this.active = next;
     this.restore();
   }
-  /** Replaces the SoundFont engine's SoundFont; a rejected one leaves the loaded SoundFont in place. Stops file
-   *  playback first when that engine plays. */
-  loadSoundFont(data) {
+  /** Replaces kind's SoundFont; a rejected one leaves the loaded SoundFont in place. When kind plays, file playback
+   *  stops: TinySoundFont stops first, as before, while FluidSynth stops only after a successful load, because its
+   *  bridge installs a new font only on success and a rejected file then leaves the song playing. */
+  loadSoundFont(data, kind = "soundfont") {
     this.ensure();
-    if (!this.soundfont) throw new Error("The soundfont engine is not loaded");
-    if (this.active === this.soundfont) this.stop();
-    this.soundfont.load(data);
+    const voices = this.loaded.get(kind);
+    if (!(voices instanceof SoundFontVoices || voices instanceof FluidSynthVoices)) throw new Error(`The ${kind} engine is not loaded`);
+    const playing = this.active === voices;
+    if (playing && kind === "soundfont") this.stop();
+    voices.load(data);
+    if (playing && kind === "fluidsynth") this.stop();
   }
   /** Selects the embedded bank (banks.ini's number) of every loaded FM engine: 'fm', 'sb16-opl3' and the 'sb16-cqm'
    *  profile (a new pack for its core); a file keeps playing with its state replayed. */
@@ -1346,6 +1541,18 @@ var Engine = class _Engine {
     this.ensure();
     this.silence();
   }
+  /** Sets the output amp's ADSR (amp.ts), or null for none. A change keeps the amp's level and stage, so a tweak does
+   *  not fade a playing song in again; switched on while notes sound, it starts at the sustain level. */
+  setAmp(envelope) {
+    this.ensure();
+    if (!envelope) {
+      this.amp = null;
+      return;
+    }
+    const checked = ampEnvelope(envelope);
+    if (this.amp) this.amp.envelope = checked;
+    else this.amp = new AmpStage(checked, this.options.sampleRate, this.gate.open);
+  }
   /** Moves the file to seconds: resets the channels and applies every non-note message before that time. */
   seek(seconds) {
     const song = this.requireSong();
@@ -1380,13 +1587,22 @@ var Engine = class _Engine {
    *  engine as it is (each engine resets on the GM, GM2, GS and XG resets itself). */
   apply(song, index) {
     const data = (song.messages[index] & 240) === 240 ? song.sysex.get(index) : void 0;
-    if (data) this.ensure().sysex(data, 0, data.length);
-    else this.message(song.messages[index]);
+    if (data) {
+      this.ensure().sysex(data, 0, data.length);
+      return;
+    }
+    const packed = song.messages[index];
+    this.message(packed);
+    if (packed === MIDI_RESET) this.gate.clear();
+    else this.gate.message(packed & 255, packed >>> 8 & 255, packed >>> 16 & 255);
   }
   /** Continues a loaded file on the active engine: its state up to the position, then the notes it holds. */
   restore() {
     this.chase(this.song ? this.index : 0);
-    for (let i = 0; i < this.held.length; i++) if (this.held[i]) this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+    for (let i = 0; i < this.held.length; i++) if (this.held[i]) {
+      this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+      this.gate.message(144 | i >> 7, i & 127, this.held[i]);
+    }
   }
   /** Plays file message index and keeps note on and off in held; a reset ends every held note. */
   play1(song, index) {
@@ -1417,12 +1633,15 @@ var Engine = class _Engine {
     switch (op) {
       case OP.noteOn:
         v.message(144 | a, b, c);
+        this.gate.message(144 | a, b, c);
         break;
       case OP.noteOff:
         v.message(128 | a, b, 0);
+        this.gate.message(128 | a, b, 0);
         break;
       case OP.controlChange:
         v.message(176 | a, b, c);
+        this.gate.message(176 | a, b, c);
         break;
       case OP.programChange:
         v.message(192 | a, b, 0);
@@ -1441,6 +1660,7 @@ var Engine = class _Engine {
         break;
       case OP.reset:
         v.message(MIDI_RESET, 0, 0);
+        this.gate.clear();
         break;
       default:
         throw new RangeError("Unknown event operation");
@@ -1453,15 +1673,19 @@ var Engine = class _Engine {
       v.message(176 | channel, controller, 0);
     }
   }
-  /** Sustain off and All Sound Off (120) on every channel: voices end at once. */
+  /** Sustain off and All Sound Off (120) on every channel: voices end at once. FluidSynth also drops its reverb and
+   *  chorus tails, which outlive All Sound Off. */
   silence() {
     this.controlAll(120);
+    if (this.active instanceof FluidSynthVoices) this.active.silence();
     this.held.fill(0);
+    this.gate.clear();
   }
   /** Sustain off and All Notes Off (123) on every channel: voices release. */
   notesOff() {
     this.controlAll(123);
     this.held.fill(0);
+    this.gate.clear();
   }
   /** The file reached its end: start again when looping, else end with the notes released. */
   finish() {
@@ -1500,6 +1724,7 @@ var Engine = class _Engine {
         n = Math.min(n, Math.ceil((next - this.position) / this.rate));
       }
       v.render(left, right, offset + done, n);
+      this.amp?.apply(this.gate.open, left, right, offset + done, n);
       if (this.state === "playing") this.position += n * this.rate;
       done += n;
     }
@@ -1508,7 +1733,6 @@ var Engine = class _Engine {
     for (const voice of this.loaded.values()) voice.close();
     this.loaded.clear();
     this.active = null;
-    this.soundfont = null;
     this.song = null;
   }
 };
@@ -1675,6 +1899,11 @@ var RenderSession = class {
   schedule(events, payloads) {
     this.queue.pushBatch(events, payloads);
   }
+  loadSoundFont(bytes, kind = "soundfont") {
+    if (kind === "soundfont") this.clear();
+    this.engine.loadSoundFont(bytes, kind);
+    if (kind === "fluidsynth") this.clear();
+  }
   clear() {
     this.queue.clear();
   }
@@ -1733,7 +1962,11 @@ var MidiProcessor = class extends AudioWorkletProcessor {
   }
   build(part, module) {
     const fmBank = this.session?.engine.fmBank() ?? this.settings.fmBank;
-    if ("assets" in part) return new NativeProfileVoices(part.kind, instantiateProfile(module), new Uint8Array(part.assets), this.settings.sampleRate, fmBank);
+    if ("assets" in part) return new NativeProfileVoices(part.kind, instantiateReactor(module), new Uint8Array(part.assets), this.settings.sampleRate, fmBank);
+    if (part.kind === "fluidsynth") {
+      if (!part.soundfont) throw new Error("FluidSynth needs a SoundFont");
+      return new FluidSynthVoices(instantiateReactor(module, part.kind), new Uint8Array(part.soundfont), this.settings);
+    }
     const instance = new WebAssembly.Instance(module, SYNTH_IMPORTS);
     if (part.kind === "fm" || part.kind === "sb16-opl3") return new FmVoices(instance, { ...this.settings, fmBank }, part.kind);
     if (!part.soundfont) throw new Error("The soundfont engine needs a SoundFont");
@@ -1776,13 +2009,15 @@ var MidiProcessor = class extends AudioWorkletProcessor {
           result = e.info();
           break;
         case "loadSoundFont":
-          s.clear();
-          e.loadSoundFont(a[0]);
+          s.loadSoundFont(a[0], a[1]);
           result = e.info();
           break;
         case "setFmBank":
           e.setFmBank(a[0]);
           result = e.info();
+          break;
+        case "setAmp":
+          e.setAmp(a[0]);
           break;
         case "loadFmBank":
           e.loadFmBank(a[0]);

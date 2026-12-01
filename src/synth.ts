@@ -1,8 +1,9 @@
 import { moduleKey, nativePart, type EnginePart } from './profile-assets.ts';
 import { isNativeProfile, isSynthProfile, selectEngine, withProfileSources, type SynthProfile, type ProfileSources, type ProfileSourceMap } from './profiles.ts';
-import { bankBytes, FM_WASM_ASSET, readBytes, SOUNDFONT_ASSET, soundFontBytes, WASM_ASSET, type BankSource, type SoundFontSource } from './assets.ts';
+import { bankBytes, readBytes, SOUNDFONT_ASSET, soundFontBytes, type BankSource, type SoundFontSource } from './assets.ts';
 import { MidiStream } from './parser.ts';
-import { engineKind, finite, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OPERAND_MAX, packEvent, type EngineKind, type EngineOptions, type MidiLoadOptions, type PlaybackInfo, type ProgressListener, type RenderStats, type SynthEvent, type SynthInfo, type TimedEvent } from './types.ts';
+import { ampEnvelope, type AmpEnvelope } from './amp.ts';
+import { checkSoundFontEngine, isSoundFontEngine, engineKind, finite, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OPERAND_MAX, packEvent, type EngineKind, type EngineOptions, type SoundFontEngine, type MidiLoadOptions, type PlaybackInfo, type ProgressListener, type RenderStats, type SynthEvent, type SynthInfo, type TimedEvent } from './types.ts';
 
 export interface SynthOptions extends Omit<EngineOptions, 'sampleRate'> {
   profile?: SynthProfile;
@@ -97,10 +98,10 @@ export class MidiSynth {
    *  cloning copies the buffers into the audio thread; slices keep a caller's untouched. */
   private static async part(kind: EngineKind, base: URL, soundfont: SoundFontSource | undefined, timeout: number, compile: boolean, onProgress?: ProgressListener, sources?: ProfileSourceMap, withWasm = true, readWasm = readBytes): Promise<EnginePart> {
     if (isNativeProfile(kind)) return nativePart(kind, base, sources, compile, timeout, onProgress, withWasm, readWasm);
-    const [wasm, font] = await Promise.all([withWasm ? readWasm(new URL(kind === 'fm' || kind === 'sb16-opl3' ? FM_WASM_ASSET : WASM_ASSET, base), timeout, onProgress) : undefined,
-      kind === 'soundfont' ? soundFontBytes(soundfont, base, SOUNDFONT_ASSET, timeout, onProgress) : undefined]);
+    const [wasm, font] = await Promise.all([withWasm ? readWasm(new URL(moduleKey(kind), base), timeout, onProgress) : undefined,
+      isSoundFontEngine(kind) ? soundFontBytes(soundfont, base, SOUNDFONT_ASSET, timeout, onProgress) : undefined]);
     const copy = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const part: Extract<EnginePart, { kind: 'soundfont' | 'fm' | 'sb16-opl3' }> = { kind, key: moduleKey(kind) };
+    const part: Extract<EnginePart, { kind: SoundFontEngine | 'fm' | 'sb16-opl3' }> = { kind, key: moduleKey(kind) };
     if (wasm) { if (compile) part.module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>); else part.wasm = copy(wasm); }
     if (font) part.soundfont = copy(font);
     return part;
@@ -129,7 +130,7 @@ export class MidiSynth {
    *  unless a new one comes (withWasm), so a new pack costs no new fetch or compile of its core. The previous sources
    *  are restored by useProfile when this rejects, so a refused pack leaves what plays and what a later reload uses.
    *  useSoundFont also uses this path to install the first SF2 directly or replace one during playback. */
-  private reload(kind: SynthProfile, withWasm: boolean, soundfont = this.options.soundfont): Promise<void> {
+  private reload(kind: SynthProfile | SoundFontEngine, withWasm: boolean, soundfont = this.options.soundfont): Promise<void> {
     const load = (async () => {
       const part = await MidiSynth.part(kind, this.base, soundfont, this.timeout, false, this.options.onProgress, this.sources, withWasm, this.options.readWasm);
       this.current = await this.request<SynthInfo>('addEngine', [part, true]);
@@ -171,7 +172,7 @@ export class MidiSynth {
   selectPreset(channel: number, bank: number, program: number, time?: number): Promise<void> {
     integer(bank, 0, OPERAND_MAX, 'bank'); integer(program, 0, 127, 'program');
     if (!this.current.presets.some(p => p.bank === bank && p.program === program)) throw new RangeError(`The ${this.current.kind} engine has no preset ${bank}:${program}`);
-    if (this.current.kind !== 'soundfont' && bank === 128 && channel !== 9) throw new RangeError(`The ${this.current.kind} engine plays bank 128 (percussion) on channel 10 (channel index 9) only`);
+    if (!isSoundFontEngine(this.current.kind) && bank === 128 && channel !== 9) throw new RangeError(`The ${this.current.kind} engine plays bank 128 (percussion) on channel 10 (channel index 9) only`);
     return this.send({ type: 'preset', channel, bank, program }, time);
   }
   /** Returns every channel to its General MIDI state. */
@@ -181,22 +182,24 @@ export class MidiSynth {
   sendMidi(bytes: ArrayLike<number>, time = this.context.currentTime): Promise<void> { return this.schedule(this.stream.events(bytes, time)); }
   clearScheduled(): Promise<void> { return this.request('clear'); }
   panic(): Promise<void> { return this.request('panic'); }
-  /** Replaces the SoundFont (bytes, or a URL relative to baseUrl) and resolves with the new info. Clears queued events
-   *  and, while the SoundFont engine plays, stops file playback; a rejected SoundFont keeps the loaded one. Without
-   *  the SoundFont engine it rejects before downloading. */
-  async loadSoundFont(source: SoundFontSource): Promise<SynthInfo> {
+  /** Replaces the SoundFont of kind's engine (TinySoundFont by default; bytes, or a URL relative to baseUrl) and
+   *  resolves with the new info. Clears queued events and, while that engine plays, stops file playback; a rejected
+   *  SoundFont keeps the loaded one. Without that engine loaded it rejects before downloading. */
+  async loadSoundFont(source: SoundFontSource, kind: SoundFontEngine = 'soundfont'): Promise<SynthInfo> {
     if (this.disposed) throw new Error('Synth is disposed');
-    if (!this.current.engines.includes('soundfont')) throw new Error('The soundfont engine is not loaded');
+    checkSoundFontEngine(kind);
+    if (!this.current.engines.includes(kind)) throw new Error(`The ${kind} engine is not loaded`);
     const bytes = await soundFontBytes(source, this.base, SOUNDFONT_ASSET, this.timeout, this.options.onProgress);
-    this.current = await this.request<SynthInfo>('loadSoundFont', [bytes]);
+    this.current = await this.request<SynthInfo>('loadSoundFont', [bytes, kind]);
     return this.current;
   }
   /** Opens a SoundFont and selects it in one operation. A playing MIDI keeps its position across the change. */
-  async useSoundFont(source: SoundFontSource): Promise<SynthInfo> {
+  async useSoundFont(source: SoundFontSource, kind: SoundFontEngine = 'soundfont'): Promise<SynthInfo> {
     if (this.disposed) throw new Error('Synth is disposed');
-    if (this.loading.has('soundfont')) throw new Error('The soundfont engine is loading');
-    await this.reload('soundfont', !this.current.engines.includes('soundfont'), source);
-    return this.useEngine('soundfont');
+    checkSoundFontEngine(kind);
+    if (this.loading.has(kind)) throw new Error(`The ${kind} engine is loading`);
+    await this.reload(kind, !this.current.engines.includes(kind), source);
+    return this.useEngine(kind);
   }
   /** Makes kind's engine play, fetching and compiling it first when needed, and resolves with the new info. A loaded
    *  file keeps its position and plays on; scheduled events are cleared. */
@@ -227,6 +230,11 @@ export class MidiSynth {
     integer(bank, 0, 78, 'FM bank');
     this.current = await this.request<SynthInfo>('setFmBank', [bank]);
     return this.current;
+  }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none. Checked here, so a RangeError comes before the
+   *  audio thread hears it. */
+  async setAmpEnvelope(envelope: AmpEnvelope | null): Promise<void> {
+    await this.request('setAmp', [envelope && ampEnvelope(envelope)]);
   }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl); a rejected file keeps the bank. */

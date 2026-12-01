@@ -33,6 +33,7 @@ build_fm() { # output, extra flags...
 }
 sh scripts/build-vgm.sh
 build_fm vendor/runtime/fm-synth.wasm
+bash scripts/build-fluidsynth.sh
 node scripts/check-wasm.mjs
 
 # The block renderer (native/adlmidi/src/chips/nuked_fast/nukedopl3_block.inc.c) must render what the per-sample

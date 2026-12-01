@@ -2,6 +2,9 @@
 
 | Component | Pin | License and use |
 | --- | --- | --- |
+| FluidSynth | 2.6.3, `cd8b576ae6d33b805378356e5b33ec9f9c5b2e1b` | LGPL-2.1-or-later. Original source in `vendor/sources/fluidsynth-2.6.3.tar.gz`. The bridge is GPL-3.0-or-later. |
+| stb_vorbis | 1.25, `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | MIT (alternatively public domain); decodes SF3's Ogg Vorbis samples in `fluidsynth.wasm`, `native/fluidsynth/stb_vorbis.c`, copied unchanged. |
+| GCEM | 1.18.0, `012ae73c6d0a2cb09ffe86475f5c6fba3926e200` | Apache-2.0. FluidSynth uses the pinned headers for compile-time tables. Original source in `vendor/sources/gcem-1.18.0.tar.gz`. |
 | TinySoundFont | v0.9, commit `853a0a171759f1ddba0de1442133a75912bbeffa` | MIT; SoundFont 2 synthesis, `native/tsf.h`, copied unchanged. |
 | TimGM6mb | 1.3, Debian's `timgm6mb-soundfont_1.3.orig.tar.gz` | GPL-2.0; the bundled General MIDI SoundFont, `dist/assets/TimGM6mb.sf2`. |
 | libADLMIDI | 1.6.2, commit `ad001c83551779934bacd642fce801c51a5b7b4c` | GPL-3.0-or-later (synthesizer), LGPL-2.1-or-later (chip interface), MIT (volume models, file readers); the FM engines' General MIDI driver and its 79 embedded banks, `native/adlmidi/`, trimmed and changed as `native/ARCH.md` lists. `sb16-cqm.wasm` links the same copy. |
@@ -29,6 +32,6 @@ libADLMIDI is by Joel Yliluoma (2010-2014) and Vitaly Novichkov (2015-2026); Nuk
 
 The bundled CQM and GF1 modules carry their licence notices in `dist/assets/profiles/`. The package includes the CQM adapter, libADLMIDI and the pinned 86Box CQM sources for rebuilding.
 
-The packaged instrument data includes Creative’s EMU8000 ROM and GS banks, the PCI SoundFont, the ENSONIQ ECW wavesets (1997–1998), and the Gravis GF1 patches (EYE&I Productions and Advanced Gravis, 1992–1993). These assets retain their original ownership. The supplied notice is `dist/assets/profiles/soundcards.LICENSE.txt`. The OEM ECW driver folders state no redistribution grant, and the project records no redistribution grant for the Gravis patches.
+The packaged instrument data includes Creative's EMU8000 ROM and GS banks, the PCI SoundFont, the ENSONIQ ECW wavesets (1997–1998), and the Gravis GF1 patches (EYE&I Productions and Advanced Gravis, 1992–1993). These assets retain their original ownership, as do the SF3 SoundFonts in `docs/soundcards/` that `scripts/ecw-to-sf3.py` converts from the ECW wavesets (the same samples, Vorbis-compressed, with instrument data derived from the wavesets). The supplied notice is `dist/assets/profiles/soundcards.LICENSE.txt`. The OEM ECW driver folders state no redistribution grant, and the project records no redistribution grant for the Gravis patches.
 
 The demo site's `docs/music/` holds game soundtracks in General MIDI from https://www.karlsitretro.com/game_midi, with their covers, the Q-Pop: Evolution im Weltraum files the author added (their text events credit K.-L. von Wendt and Lars Hammer). Their rights stay with their authors and publishers; they are not part of the npm package (`package.json` `files`), and publishing the site publishes them.

@@ -16,6 +16,8 @@ if (process.argv.includes('--prepare')) {
   await cp('vendor/soundfonts/TimGM6mb.sf2.br', 'dist/assets/TimGM6mb.sf2.br');
   await cp('node_modules/defuss-brotli/dist/decompressor.wasm', 'dist/assets/brotli-decompressor.wasm');
   await writeFile('dist/assets/brotli-decompressor.LICENSE.txt', `brotli-decompressor.wasm is the decoder of defuss-brotli 0.4.0.\n\n${(await readFile('node_modules/defuss-brotli/LICENSE', 'utf8')).trim()}\n\n${await readFile('node_modules/defuss-brotli/THIRD_PARTY_NOTICES.txt', 'utf8')}`);
+  await cp('vendor/runtime/fluidsynth.wasm', 'dist/assets/fluidsynth.wasm');
+  await cp('native/fluidsynth/LICENSE.txt', 'dist/assets/fluidsynth.LICENSE.txt');
   await cp('vendor/runtime/fm-synth.wasm', 'dist/assets/fm-synth.wasm');
   // Copy the emulator cores, then install the instrument data each card can load.
   const profileDir = 'vendor/runtime/profiles';

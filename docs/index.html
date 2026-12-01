@@ -39,7 +39,7 @@
           <li class="nav-menu-item"><a class="nav-menu-link" href="#your-midi">Your MIDI</a></li>
         </ul>
       </nav>
-      <div class="mk-header-actions"><span class="badge">v0.3.0</span><button id="power" disabled class="btn" type="button" data-size="sm">Start audio</button></div>
+      <div class="mk-header-actions"><span class="badge">v0.5.0</span><button id="power" disabled class="btn" type="button" data-size="sm">Start audio</button></div>
     </div>
   </header>
 
@@ -50,75 +50,151 @@
         <p>Authentic live virtual hardware chip emulation in WebAssembly (ROM/Wavetable based):</p>
       </div>
       <div class="card-grid" id="sound-cards" role="group" aria-labelledby="sound-card-title"></div>
+      <div class="sf2-player" id="sf2-player" role="group" aria-labelledby="sf2-title">
+        <h3 id="sf2-title">SoundFont</h3>
+        <label>SoundFont <select id="sf2-font" class="select" data-size="sm"></select></label>
+        <label>Engine
+          <select id="sf2-engine" class="select" data-size="sm">
+            <option value="" disabled selected>Select engine</option>
+            <option value="soundfont">TinySoundFont 0.9</option>
+            <option value="fluidsynth">FluidSynth 2.6.3</option>
+          </select>
+        </label>
+      </div>
       <p id="card-status" role="status"></p>
     </section>
 
     <section class="fx window" id="fx" aria-labelledby="fx-title">
-      <div class="section-head"><h2 id="fx-title">FX</h2></div>
+      <div class="section-head fx-head"><h2 id="fx-title">FX</h2>
+        <label class="fx-preset">Preset <select id="fx-preset" class="select" data-size="sm"></select></label>
+      </div>
       <div class="fx-grid">
         <div class="fx-module">
-          <div class="fx-heading"><h3>Compressor</h3><label><input id="fx-compressor" type="checkbox" checked> Enable</label></div>
-          <label class="fx-level-option"><input id="fx-auto-level" type="checkbox" checked> Auto level (−16 LUFS)</label>
-          <div class="fx-knobs">
-            <div class="knob" data-unit="dB">
-              <input class="knob-input" type="range" id="fx-threshold" min="-60" max="0" step="0.5" value="-18">
-              <label class="knob-label" for="fx-threshold">Threshold</label>
-              <output class="knob-value" for="fx-threshold">−18 dB</output>
-            </div>
-            <div class="knob" data-unit=":1">
-              <input class="knob-input" type="range" id="fx-ratio" min="1" max="20" step="0.5" value="2">
-              <label class="knob-label" for="fx-ratio">Ratio</label>
-              <output class="knob-value" for="fx-ratio">2:1</output>
-            </div>
-            <div class="knob" data-scale="exponential" data-format="time">
-              <input class="knob-input" type="range" id="fx-attack" min="0.001" max="1" step="0.001" value="0.01">
-              <label class="knob-label" for="fx-attack">Attack</label>
-              <output class="knob-value" for="fx-attack">10 ms</output>
-            </div>
-            <div class="knob" data-scale="exponential" data-format="time">
-              <input class="knob-input" type="range" id="fx-release" min="0.01" max="1" step="0.01" value="0.25">
-              <label class="knob-label" for="fx-release">Release</label>
-              <output class="knob-value" for="fx-release">250 ms</output>
-            </div>
-          </div>
-        </div>
-        <div class="fx-module">
-          <div class="fx-heading"><h3>EQ</h3><button class="btn" data-size="sm" data-variant="ghost" type="button" data-envelope-for="fx-eq" data-envelope-action="reset">Reset EQ</button></div>
+          <div class="fx-heading"><h3>EQ</h3>
+            <label><input id="fx-lowcut-on" type="checkbox" checked data-envelope-for="fx-eq" data-envelope-param="lowcut.on"> Low cut</label>
+            <button class="btn" data-size="sm" data-variant="ghost" type="button" data-envelope-for="fx-eq" data-envelope-action="reset">Reset EQ</button></div>
           <div class="envelope" id="fx-eq" data-kind="filter" data-range="24" data-size="sm" aria-label="Equalizer response">
             <script type="application/json" class="envelope-source">
-              {"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":180,"gain":0},{"id":"mid","label":"Mid","type":"peaking","frequency":1200,"Q":1,"gain":0},{"id":"high","label":"High","type":"highshelf","frequency":6000,"gain":0}]}
+              {"bands":[{"id":"lowcut","label":"Low cut","type":"highpass","frequency":30,"Q":-3,"on":true},{"id":"low","label":"Low","type":"lowshelf","frequency":180,"gain":3.5},{"id":"mid","label":"Mid","type":"peaking","frequency":500,"Q":1,"gain":-1.5},{"id":"high","label":"High shelf","type":"highshelf","frequency":6000,"gain":0.5}]}
             </script>
           </div>
-          <div class="fx-knobs">
+          <div class="fx-knobs fx-knobs-4">
+            <div class="knob" data-envelope-for="fx-eq" data-envelope-param="lowcut.frequency" data-scale="exponential" data-format="si" data-unit="Hz">
+              <input class="knob-input" type="range" id="fx-lowcut" min="20" max="1000" step="1" value="30">
+              <label class="knob-label" for="fx-lowcut">Low cut</label>
+              <output class="knob-value" for="fx-lowcut">30 Hz</output>
+            </div>
             <div class="knob" data-envelope-for="fx-eq" data-envelope-param="low.gain" data-format="signed" data-unit="dB">
-              <input class="knob-input" type="range" id="fx-low" min="-24" max="24" step="0.5" value="0">
+              <input class="knob-input" type="range" id="fx-low" min="-24" max="24" step="0.5" value="3.5">
               <label class="knob-label" for="fx-low">Low</label>
-              <output class="knob-value" for="fx-low">0 dB</output>
+              <output class="knob-value" for="fx-low">+3.5 dB</output>
             </div>
             <div class="knob" data-envelope-for="fx-eq" data-envelope-param="mid.gain" data-format="signed" data-unit="dB">
-              <input class="knob-input" type="range" id="fx-mid" min="-24" max="24" step="0.5" value="0">
+              <input class="knob-input" type="range" id="fx-mid" min="-24" max="24" step="0.5" value="-1.5">
               <label class="knob-label" for="fx-mid">Mid</label>
-              <output class="knob-value" for="fx-mid">0 dB</output>
+              <output class="knob-value" for="fx-mid">−1.5 dB</output>
             </div>
             <div class="knob" data-envelope-for="fx-eq" data-envelope-param="high.gain" data-format="signed" data-unit="dB">
-              <input class="knob-input" type="range" id="fx-high" min="-24" max="24" step="0.5" value="0">
-              <label class="knob-label" for="fx-high">High</label>
-              <output class="knob-value" for="fx-high">0 dB</output>
+              <input class="knob-input" type="range" id="fx-high" min="-24" max="24" step="0.5" value="0.5">
+              <label class="knob-label" for="fx-high">High shelf</label>
+              <output class="knob-value" for="fx-high">+0.5 dB</output>
             </div>
           </div>
         </div>
         <div class="fx-module">
-          <div class="fx-heading"><h3>Reverb</h3></div>
+          <div class="fx-heading"><h3>Saturator</h3><label><input id="fx-saturator" type="checkbox" checked> Enable</label></div>
+          <div class="toggle-group" role="group" aria-label="Saturation mode" data-variant="outline" data-size="sm" id="fx-sat-mode">
+            <button class="toggle" type="button" value="tape" aria-pressed="true">Tape</button>
+            <button class="toggle" type="button" value="tube" aria-pressed="false">Tube</button>
+            <button class="toggle" type="button" value="distortion" aria-pressed="false">Distortion</button>
+          </div>
           <div class="fx-knobs">
-            <div class="knob" data-format="percent">
-              <input class="knob-input" type="range" id="fx-mix" min="0" max="1" step="0.01" value="0">
-              <label class="knob-label" for="fx-mix">Mix</label>
-              <output class="knob-value" for="fx-mix">0%</output>
+            <div class="knob" data-unit="dB">
+              <input class="knob-input" type="range" id="fx-drive" min="0" max="24" step="0.5" value="3">
+              <label class="knob-label" for="fx-drive">Drive</label>
+              <output class="knob-value" for="fx-drive">3 dB</output>
             </div>
-            <div class="knob" data-scale="exponential" data-format="time">
-              <input class="knob-input" type="range" id="fx-decay" min="0.2" max="4" step="0.1" value="1.5">
-              <label class="knob-label" for="fx-decay">Decay</label>
-              <output class="knob-value" for="fx-decay">1.5 s</output>
+            <div class="knob" data-format="percent">
+              <input class="knob-input" type="range" id="fx-sat-mix" min="0" max="1" step="0.01" value="0.85">
+              <label class="knob-label" for="fx-sat-mix">Mix</label>
+              <output class="knob-value" for="fx-sat-mix">85%</output>
+            </div>
+          </div>
+        </div>
+        <div class="fx-module">
+          <div class="fx-heading"><h3>Compressor</h3><label><input id="fx-compressor" type="checkbox" checked> Enable</label></div>
+          <label class="fx-level-option"><input id="fx-auto-level" type="checkbox"> Auto level (−16 LUFS)</label>
+          <div class="envelope" id="fx-comp" data-kind="dynamics" data-size="sm" aria-label="Compressor curve">
+            <script type="application/json" class="envelope-source">
+              {"threshold":-24,"ratio":4,"knee":6,"makeup":3,"attack":0.005,"release":0.12}
+            </script>
+          </div>
+          <div class="fx-knobs fx-knobs-3">
+            <div class="knob" data-envelope-for="fx-comp" data-envelope-param="threshold" data-unit="dB">
+              <input class="knob-input" type="range" id="fx-threshold" min="-60" max="0" step="0.5" value="-24">
+              <label class="knob-label" for="fx-threshold">Threshold</label>
+              <output class="knob-value" for="fx-threshold">−24 dB</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-comp" data-envelope-param="ratio" data-unit=":1">
+              <input class="knob-input" type="range" id="fx-ratio" min="1" max="20" step="0.5" value="4">
+              <label class="knob-label" for="fx-ratio">Ratio</label>
+              <output class="knob-value" for="fx-ratio">4:1</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-comp" data-envelope-param="knee" data-unit="dB">
+              <input class="knob-input" type="range" id="fx-knee" min="0" max="24" step="0.5" value="6">
+              <label class="knob-label" for="fx-knee">Knee</label>
+              <output class="knob-value" for="fx-knee">6 dB</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-comp" data-envelope-param="makeup" data-unit="dB">
+              <input class="knob-input" type="range" id="fx-makeup" min="0" max="24" step="0.5" value="3">
+              <label class="knob-label" for="fx-makeup">Makeup</label>
+              <output class="knob-value" for="fx-makeup">3 dB</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-comp" data-envelope-param="attack" data-scale="exponential" data-format="time">
+              <input class="knob-input" type="range" id="fx-attack" min="0.001" max="1" step="0.001" value="0.005">
+              <label class="knob-label" for="fx-attack">Attack</label>
+              <output class="knob-value" for="fx-attack">5 ms</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-comp" data-envelope-param="release" data-scale="exponential" data-format="time">
+              <input class="knob-input" type="range" id="fx-release" min="0.01" max="1" step="0.01" value="0.12">
+              <label class="knob-label" for="fx-release">Release</label>
+              <output class="knob-value" for="fx-release">120 ms</output>
+            </div>
+          </div>
+        </div>
+        <div class="fx-module fx-amp">
+          <div class="fx-heading"><h3>Amp</h3><label><input id="fx-amp" type="checkbox" checked> Enable</label></div>
+          <p class="fx-note">Fades the whole output in when notes start and out after the last one ends. Output is the master volume, after the final −1 dBFS limiter.</p>
+          <div class="envelope" id="fx-adsr" data-kind="adsr" data-size="sm" aria-label="Amp envelope">
+            <script type="application/json" class="envelope-source">
+              {"attack":0.02,"decay":0.3,"sustain":1,"release":0.8,"attackCurve":0,"decayCurve":0,"releaseCurve":0}
+            </script>
+          </div>
+          <div class="fx-knobs fx-knobs-5">
+            <div class="knob" data-envelope-for="fx-adsr" data-envelope-param="attack" data-scale="exponential" data-format="time">
+              <input class="knob-input" type="range" id="fx-amp-attack" min="0" max="10" step="0.001" value="0.02">
+              <label class="knob-label" for="fx-amp-attack">Attack</label>
+              <output class="knob-value" for="fx-amp-attack">20 ms</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-adsr" data-envelope-param="decay" data-scale="exponential" data-format="time">
+              <input class="knob-input" type="range" id="fx-amp-decay" min="0" max="10" step="0.001" value="0.3">
+              <label class="knob-label" for="fx-amp-decay">Decay</label>
+              <output class="knob-value" for="fx-amp-decay">300 ms</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-adsr" data-envelope-param="sustain" data-format="percent">
+              <input class="knob-input" type="range" id="fx-amp-sustain" min="0" max="1" step="0.01" value="1">
+              <label class="knob-label" for="fx-amp-sustain">Sustain</label>
+              <output class="knob-value" for="fx-amp-sustain">100%</output>
+            </div>
+            <div class="knob" data-envelope-for="fx-adsr" data-envelope-param="release" data-scale="exponential" data-format="time">
+              <input class="knob-input" type="range" id="fx-amp-release" min="0" max="20" step="0.001" value="0.8">
+              <label class="knob-label" for="fx-amp-release">Release</label>
+              <output class="knob-value" for="fx-amp-release">800 ms</output>
+            </div>
+            <div class="knob" data-format="percent">
+              <input class="knob-input" type="range" id="fx-output" min="0" max="1" step="0.01" value="1">
+              <label class="knob-label" for="fx-output">Output</label>
+              <output class="knob-value" for="fx-output">100%</output>
             </div>
           </div>
         </div>
@@ -150,7 +226,7 @@
               <button class="toggle" type="button" aria-pressed="true" value="milkdrop">Bergium</button>
             </div>
             <select class="select" data-size="sm" id="fm-banks" hidden aria-label="FM bank"></select>
-            <span id="soundfont-name" class="player-bank">Sound Blaster PCI 128</span>
+            <span id="soundfont-name" class="player-bank">PCI 128 SF2 (2 MB)</span>
           </div>
           <ol class="mk-playlist tracks" id="tracks" role="radiogroup" aria-label="Tracks"></ol>
         </div>
@@ -173,7 +249,7 @@
           <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
         </select>
         <button class="btn" type="button" data-variant="ghost" data-size="icon-sm" id="mute" data-audio-action="mute" aria-pressed="false" aria-label="Mute"><i data-icon="volume-2"></i><i data-icon="volume-x"></i></button>
-        <input class="slider" data-size="xs" type="range" min="0" max="1" step="0.05" value="0.6" id="volume" aria-label="Volume">
+        <input class="slider" data-size="xs" type="range" min="0" max="1" step="0.05" value="1" id="volume" aria-label="Volume">
       </div>
       <div class="player-stats" role="group" aria-label="Audio statistics">
         <span>RMS <b id="stats-rms">—</b> dBFS</span>
@@ -191,7 +267,7 @@
       </div>
       <div class="crate-filter"><input type="search" id="game-search" aria-label="Search gaming albums and tracks" placeholder="Search albums, artists, tracks…"><output id="game-count" for="game-search"></output></div>
       <div id="albums" class="virtual-list" data-columns="4" data-empty-text="No matching albums" aria-label="Gaming albums"></div>
-      <input hidden id="file" type="file" disabled accept=".mid,.midi,.rmi,.mus,.sf2,.wopl,.br">
+      <input hidden id="file" type="file" disabled accept=".mid,.midi,.rmi,.mus,.sf2,.sf3,.wopl,.br">
       <div hidden>
         <div class="window file-panel" id="your-midi">
           <div>
@@ -213,9 +289,9 @@
     <!-- The instrument: a DOS window with the display, the controls and the keys. -->
     <section class="instrument window" id="synth" aria-labelledby="synth-title">
       <div class="window-title"><h2 id="synth-title">General MIDI, in the browser.</h2><span id="led" class="led" aria-hidden="true"></span></div>
-      <p class="window-lead">Two synthesizers in WebAssembly: an emulated OPL3 FM chip and SoundFont samples. Every General MIDI program, on the audio clock.</p>
+      <p class="window-lead">Play General MIDI with the selected sound card or SoundFont engine.</p>
       <div class="display">
-        <div class="display-meta"><span id="engine-label">SOUND BLASTER PCI 128</span><span id="rate">— Hz · STEREO</span></div>
+        <div class="display-meta"><span id="engine-label">FLUIDSYNTH / PCI 128 SF2 (2 MB)</span><span id="rate">— Hz · STEREO</span></div>
         <div class="display-main"><div><div class="patch-label">SELECTED PROGRAM</div><div id="patch-name">Piano 1</div><div id="bank-label">Bank 0 · General MIDI</div></div><canvas id="scope" width="520" height="120" aria-label="Live waveform"></canvas></div>
         <div class="display-bottom"><span id="message" role="status" aria-live="polite">Start audio to play.</span><span id="queue">0 EVENTS</span></div>
       </div>
@@ -224,7 +300,7 @@
           <label class="bank-control">BANK<select id="bank"><option value="0">0 · General MIDI</option></select></label>
           <label>PRESET<select id="program"></select></label>
           <label>VELOCITY <output id="velocity-value">100</output><input id="velocity" type="range" min="1" max="127" value="100"></label>
-          <label>OUTPUT <output id="gain-value">60%</output><input id="gain" type="range" min="0" max="100" value="60"></label>
+          <label>OUTPUT <output id="gain-value">100%</output><input id="gain" type="range" min="0" max="100" value="100"></label>
         </div>
         <div class="transport"><button id="demo" class="accent" type="button">▶ Play demo sequence</button><button id="stop" type="button">■ Stop</button><button id="panic" type="button">Panic</button><span class="tempo">120 BPM · 16 NOTES</span></div>
         <div class="keyboard" id="keyboard" aria-label="Piano keyboard"></div>
@@ -242,18 +318,18 @@
           <dl class="engines">
             <dt>Sound Blaster 16 (OPL3)</dt><dd>One emulated Yamaha YMF262 (Nuked OPL3), driven by libADLMIDI game banks.</dd>
             <dt>Sound Blaster 16 (CQM)</dt><dd>One emulated Creative CQM, the OPL3-compatible chip of later Sound Blaster 16 cards (Nuked CQM), with the same game banks.</dd>
-            <dt>SoundFont</dt><dd>Sample-based TinySoundFont.</dd>
+            <dt>SoundFont</dt><dd>Sample-based synthesis with TinySoundFont or FluidSynth.</dd>
           </dl>
         </div>
         <div class="mk-footer-col">
           <h3 class="mk-footer-heading">On the audio clock</h3>
-          <p>Synthesis in an AudioWorklet: notes and file messages act at their output frame, and a song switches engines without losing its place.</p>
+          <p>Synthesis in an AudioWorklet: the scheduler dispatches events at their output frame, FluidSynth applies synthesis changes on its 64-frame grid, and a song switches engines without losing its place.</p>
         </div>
         <div class="mk-footer-col">
           <h3 class="mk-footer-heading">Sources</h3>
           <ul class="mk-footer-list">
             <li>Based on parts of <a href="https://github.com/Wohlstand/libADLMIDI">libADLMIDI</a> · <a href="https://github.com/nukeykt/Nuked-OPL3">Nuked OPL3</a></li>
-            <li><a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a></li>
+            <li><a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a> · <a href="https://github.com/FluidSynth/fluidsynth/tree/v2.6.3">FluidSynth 2.6.3</a></li>
             <li><a href="https://github.com/kyr0/bergium">Bergium</a> by Aron Homberg (kyr0), after Butterchurn and MilkDrop (<a href="visualizer/LICENSES.txt">licences</a>)</li>
             <li><a href="https://shadcn.defuss.org">defuss-shadcn</a> · <a href="fonts/LICENSE.txt">IBM VGA 8x14 by VileR (CC BY-SA 4.0), Press Start 2P</a></li>
           </ul>

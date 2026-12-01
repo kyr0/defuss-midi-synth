@@ -8,12 +8,15 @@ export type { ProfileStore, ProfileStorage, ProfileStorageFile, StoredProfileSou
 export type { SynthProfile, ProfileSourceMap, ProfileSources, ProfileDescriptor, ProfileAvailability, ProfileUserAssets } from './profiles.ts';
 import { bankBytes, readBytes, SOUNDFONT_ASSET, soundFontBytes, type BankSource, type SoundFontSource } from './assets.ts';
 import { Engine, SYNTH_IMPORTS } from './engine.ts';
+import type { AmpEnvelope } from './amp.ts';
 import { MidiStream } from './parser.ts';
 import { RenderSession } from './session.ts';
-import { engineKind, integer, normalizeOptions, packEvent, type EngineKind, type EngineOptions, type MidiLoadOptions, type PlaybackInfo, type ProgressListener, type SynthInfo, type TimedEvent } from './types.ts';
-import { FmVoices, SoundFontVoices } from './voices.ts';
-export type { EngineOptions, EngineKind, FmInfo, LoadProgress, ProgressListener, MidiLoadOptions, TimedEvent, PackedEvent, SynthEvent, SynthInfo, Preset, PlaybackInfo, RenderStats } from './types.ts';
+import { instantiateReactor } from './reactor.ts';
+import { checkSoundFontEngine, engineKind, integer, normalizeOptions, packEvent, type EngineKind, type EngineOptions, type SoundFontEngine, type MidiLoadOptions, type PlaybackInfo, type ProgressListener, type SynthInfo, type TimedEvent } from './types.ts';
+import { FluidSynthVoices, FmVoices, SoundFontVoices } from './voices.ts';
+export type { SoundFontEngine, EngineOptions, EngineKind, FmInfo, LoadProgress, ProgressListener, MidiLoadOptions, TimedEvent, PackedEvent, SynthEvent, SynthInfo, Preset, PlaybackInfo, RenderStats } from './types.ts';
 export type { SoundFontSource, BankSource } from './assets.ts';
+export type { AmpEnvelope } from './amp.ts';
 export interface StereoPcm { sampleRate: number; left: Float32Array; right: Float32Array }
 export interface OfflineOptions extends EngineOptions {
   profile?: SynthProfile;
@@ -39,7 +42,7 @@ class EngineLoader {
   private readonly modules = new Map<string, Promise<WebAssembly.Module>>();
   constructor(readonly settings: Required<EngineOptions>, readonly base: URL, readonly soundfont?: SoundFontSource, readonly onProgress?: ProgressListener, public sources?: ProfileSourceMap, private readonly readWasm = readBytes) {}
   /** The compiled module of a built-in engine; a failed read or compile is tried again next time. */
-  private module(kind: 'soundfont' | 'fm' | 'sb16-opl3'): Promise<WebAssembly.Module> {
+  private module(kind: SoundFontEngine | 'fm' | 'sb16-opl3'): Promise<WebAssembly.Module> {
     const key = moduleKey(kind);
     let module = this.modules.get(key);
     if (!module) {
@@ -51,7 +54,7 @@ class EngineLoader {
   }
   /** kind's voices; an FM engine (fm, sb16-opl3, sb16-cqm) starts on the embedded bank fmBank gives once it has
    *  loaded, so a bank selected while it loaded is the one it plays, as in the worklet. */
-  async voices(kind: EngineKind, fmBank = (): number => this.settings.fmBank): Promise<Voices> {
+  async voices(kind: EngineKind, fmBank = (): number => this.settings.fmBank, soundfont = this.soundfont): Promise<Voices> {
     const { settings } = this;
     if (isNativeProfile(kind)) {
       const part = await nativePart(kind, this.base, this.sources, true, undefined, this.onProgress, true, this.readWasm);
@@ -61,7 +64,8 @@ class EngineLoader {
       const instance = await WebAssembly.instantiate(await this.module(kind), SYNTH_IMPORTS);
       return new FmVoices(instance, { ...settings, fmBank: fmBank() }, kind);
     }
-    const [module, font] = await Promise.all([this.module('soundfont'), soundFontBytes(this.soundfont, this.base, SOUNDFONT_ASSET, undefined, this.onProgress)]);
+    const [module, font] = await Promise.all([this.module(kind), soundFontBytes(soundfont, this.base, SOUNDFONT_ASSET, undefined, this.onProgress)]);
+    if (kind === 'fluidsynth') return new FluidSynthVoices(instantiateReactor(module, kind), font, settings);
     return new SoundFontVoices(await WebAssembly.instantiate(module, SYNTH_IMPORTS), font, settings);
   }
 }
@@ -119,17 +123,31 @@ export class OfflineSynth {
     this.engine.use(kind);
     return this.engine.info();
   }
-  /** Replaces the SoundFont engine's SoundFont with SF2 bytes or a URL relative to baseUrl, plain or Brotli-compressed;
-   *  scheduled events are cleared. Without the SoundFont engine it rejects before reading the file. */
-  async loadSoundFont(source: SoundFontSource): Promise<SynthInfo> {
-    if (!this.engine.has('soundfont')) throw new Error('The soundfont engine is not loaded');
+  /** Replaces the SoundFont of kind's engine (TinySoundFont by default) with SF2 bytes or a URL relative to baseUrl,
+   *  plain or Brotli-compressed; scheduled events are cleared. Without that engine loaded it rejects before reading
+   *  the file. */
+  async loadSoundFont(source: SoundFontSource, kind: SoundFontEngine = 'soundfont'): Promise<SynthInfo> {
+    checkSoundFontEngine(kind);
+    if (!this.engine.has(kind)) throw new Error(`The ${kind} engine is not loaded`);
     const bytes = await soundFontBytes(source, this.loader.base, SOUNDFONT_ASSET, undefined, this.loader.onProgress);
-    this.session.clear();
-    this.engine.loadSoundFont(bytes); return this.engine.info();
+    this.session.loadSoundFont(bytes, kind);
+    return this.engine.info();
+  }
+  /** Installs an SF2 in the target engine and selects it, chasing the playing file. */
+  async useSoundFont(source: SoundFontSource, kind: SoundFontEngine = 'soundfont'): Promise<SynthInfo> {
+    checkSoundFontEngine(kind);
+    if (this.loading.has(kind)) throw new Error(`The ${kind} engine is loading`);
+    const load = this.loader.voices(kind, undefined, source)
+      .then(voices => this.engine.add(voices, true)).finally(() => this.loading.delete(kind));
+    this.loading.set(kind, load);
+    await load;
+    return this.useEngine(kind);
   }
   /** Selects the embedded bank (0 to 78, numbered as libADLMIDI's banks.ini) of every loaded FM engine: fm, sb16-opl3
    *  and sb16-cqm. */
   setFmBank(bank: number): SynthInfo { this.engine.setFmBank(bank); return this.engine.info(); }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none; a RangeError names a field out of range. */
+  setAmpEnvelope(envelope: AmpEnvelope | null): void { this.engine.setAmp(envelope); }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl). */
   async loadFmBank(source: BankSource): Promise<SynthInfo> { this.engine.loadFmBank(await bankBytes(source, this.loader.base, undefined, this.loader.onProgress)); return this.engine.info(); }

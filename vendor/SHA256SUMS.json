@@ -45,6 +45,10 @@
   "native/adlmidi/src/structures/pl_list.tcc": "3b5dfd3c45bd508e95ce704fc103becc45168ef5ec351744593c2ecca14ea23f",
   "native/adlmidi/src/wopl/wopl_file.c": "4f0e665d15954c5d3c837a1fb1d11b4677cf327512ae69785d89859e77e56fd2",
   "native/adlmidi/src/wopl/wopl_file.h": "621eb09bc8887a72fbe527a75fdebc039d7e05d59786957ddf7ce2045bfa6336",
+  "native/fluidsynth/LICENSE.txt": "e76ca527c6155c8925c852472108ea1753a7e50d88931848d3818964157fd523",
+  "native/fluidsynth/bridge.c": "4d60cc8f228d34d594e627ea6d6da46281dbad9e6b5575eb19223cff24485a84",
+  "native/fluidsynth/embedded.patch": "a3f2a4b1a8be11282745779e66966b25f6de436efb3c34c1da70d56bad3221eb",
+  "native/fluidsynth/stb_vorbis.c": "97a8febc738e6a29fafc8d8bc557c7f17ad3db7ba6544485f59395cc6008b764",
   "native/fm.cpp": "b6c51efdd63553ac58ac2b12312e1341484448ee7a24e0c0b489c06372cf091d",
   "native/profiles/awe.cpp": "5f165fdafa8c646ca6a287f7c096fed9df5da8d1d8bd37691d7dc7bbb0fdb89c",
   "native/profiles/cqm.cpp": "bc03014837c9f923c3ce100e07e657d46c1426b53616c0155709caf292ba5fea",
@@ -60,6 +64,7 @@
   "native/synth.c": "5c1179f1ec905d5ffc5b972566b61578e76b55bc25e564d756c1ef1634f7c085",
   "native/tsf.h": "70d55963c98f60ebb81518eaa1f25d46888d5180eb5f5289fd6b74ffc177d197",
   "native/vgm-opl.c": "d1981a802fa0fc874f72a9c32be285f5eb1f56f2cfa799510272bdd9712ca138",
+  "vendor/runtime/fluidsynth.wasm": "97267c3e878253f16acb11475aa226340a1b66882ebeb72d9680a7b087d49358",
   "vendor/runtime/fm-synth.wasm": "ec1e97e9454283cae12e7f7d75dc7db3de0cc6d55143eda901eea7eab41199ea",
   "vendor/runtime/midi-synth.wasm": "d4a6816f29dad280d2c7d15fa71936dfe029497cb89074ca59718aa613cd6263",
   "vendor/runtime/profiles/gus-gf1.LICENSE.txt": "ae4f438005eba0e9189b43c16176ef8da1f76be09a4f19f8df8b70409566afb6",
@@ -73,5 +78,7 @@
   "vendor/soundfonts/TimGM6mb.sf2": "c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854",
   "vendor/soundfonts/TimGM6mb.sf2.br": "4aed195dfc52d618bda280a0a776b753768c29d9bc9dccfea5b750a8823705f8",
   "vendor/sources/86box-cqm-141ae59c.tar.gz": "b31a327408b6249147e60d31e883d6c5d61948b11da124c5a30defe5bf27f7a6",
-  "vendor/sources/defuss-vae-source.tgz": "2f7d18bd65e76f76bc060cf9a36cd92295d37f233f1a5423644736bf22e24a08"
+  "vendor/sources/defuss-vae-source.tgz": "2f7d18bd65e76f76bc060cf9a36cd92295d37f233f1a5423644736bf22e24a08",
+  "vendor/sources/fluidsynth-2.6.3.tar.gz": "ffd8229a0f8933a32f2ed993614ca087e98d1816d1edeb988c3c146540370afe",
+  "vendor/sources/gcem-1.18.0.tar.gz": "6b347c1f75ae00de246cab962e5b2e7187e7b5671298e94be4401a3f50dc6f4b"
 }

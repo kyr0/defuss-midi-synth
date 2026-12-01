@@ -1,5 +1,51 @@
-import { k as MidiParser, u as dataBytes, v as MIDI_RESET, x as packMessage, y as SYSEX_MAX, q as isReset, i as integer, h as inputBytes, z as MAX_BANK_BYTES, G as GM_PROGRAMS, A as isResetMessage, B as MAX_SOUNDFONT_BYTES, C as masterVolume, N as NativeProfileVoices, n as normalizeOptions, e as engineKind, D as FM_BANKS, j as MAX_SONG_BYTES, f as finite, E as OP, H as OP_COUNT, I as isSysEx, O as OPERAND_MAX, M as MidiStream, s as selectEngine, d as isSynthProfile, w as withProfileSources, c as soundFontBytes, S as SOUNDFONT_ASSET, g as bankBytes, p as packEvent, r as readBytes, a as isNativeProfile, b as nativePart, J as instantiateProfile, m as moduleKey } from './profile-store-CtY7XS1N.js';
-export { P as PROFILE_DESCRIPTORS, l as SYNTH_PROFILES, o as createProfileStore, t as openProfileStore } from './profile-store-CtY7XS1N.js';
+import { q as MidiParser, y as dataBytes, z as MIDI_RESET, A as packMessage, B as SYSEX_MAX, v as isReset, i as integer, l as inputBytes, C as MAX_BANK_BYTES, G as GM_PROGRAMS, D as isResetMessage, E as masterVolume, F as MAX_SOUNDFONT_BYTES, N as NativeProfileVoices, H as NoteGate, n as normalizeOptions, h as engineKind, I as FM_BANKS, o as MAX_SONG_BYTES, f as finite, j as ampEnvelope, J as AmpStage, K as OP, L as OP_COUNT, Q as isSysEx, O as OPERAND_MAX, M as MidiStream, s as selectEngine, e as isSynthProfile, w as withProfileSources, g as checkSoundFontEngine, d as soundFontBytes, S as SOUNDFONT_ASSET, k as bankBytes, p as packEvent, r as readBytes, a as isNativeProfile, b as nativePart, m as moduleKey } from './profile-store-B-9vrgOL.js';
+export { P as PROFILE_DESCRIPTORS, t as SYNTH_PROFILES, u as createProfileStore, x as openProfileStore } from './profile-store-B-9vrgOL.js';
+
+function instantiateReactor(module, label = "profile") {
+  let memory;
+  const data = () => {
+    if (!memory) throw new Error(`Native ${label} must be a reactor without a start function`);
+    return new DataView(memory.buffer);
+  };
+  const wasi = {
+    proc_exit: (code) => {
+      throw new Error(`Native ${label} exited (${code})`);
+    },
+    environ_sizes_get: (count, size) => {
+      const d = data();
+      d.setUint32(count, 0, true);
+      d.setUint32(size, 0, true);
+      return 0;
+    },
+    environ_get: () => 0,
+    fd_close: () => 8,
+    // EBADF: no host file descriptors
+    fd_seek: () => 70,
+    // ESPIPE
+    fd_write: (fd, iovs, count, written) => {
+      if (fd !== 1 && fd !== 2) return 8;
+      const d = data();
+      let total = 0;
+      if (count < 0 || count > 4096 || iovs < 0 || iovs + 8 * count > d.byteLength || written < 0 || written + 4 > d.byteLength) return 21;
+      for (let i = 0; i < count; i++) {
+        const p = d.getUint32(iovs + 8 * i, true), n = d.getUint32(iovs + 8 * i + 4, true);
+        if (p + n > d.byteLength || total + n > 4294967295) return 21;
+        total += n;
+      }
+      d.setUint32(written, total, true);
+      return 0;
+    }
+  };
+  const imports = { env: { emscripten_notify_memory_growth: () => void 0 }, wasi_snapshot_preview1: wasi };
+  for (const entry of WebAssembly.Module.imports(module)) {
+    const ns = imports[entry.module];
+    if (entry.kind !== "function" || !ns || !Object.hasOwn(ns, entry.name)) throw new Error(`Unsupported ${label} import ${entry.module}.${entry.name}`);
+  }
+  const instance = new WebAssembly.Instance(module, imports);
+  if (!(instance.exports.memory instanceof WebAssembly.Memory)) throw new Error(`Native ${label} exports no memory`);
+  memory = instance.exports.memory;
+  return instance;
+}
 
 const FM_BANK_NAMES = Object.freeze([
   "AIL (The Fat Man 2op set, default AIL)",
@@ -418,29 +464,45 @@ class HeapWriter {
     for (let i = 0; i < length; i++) heap[at + i] = bytes[offset + i];
   }
 }
-class SoundFontVoices {
-  constructor(instance, soundfont, options) {
+function soundFontVersion(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const id = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.byteLength < 12 || id(0) !== "RIFF" || id(8) !== "sfbk") return 0;
+  for (let at = 12; at + 8 <= bytes.byteLength; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) {
+    if (id(at) !== "LIST" || at + 12 > bytes.byteLength || id(at + 8) !== "INFO") continue;
+    const end = Math.min(bytes.byteLength, at + 8 + view.getUint32(at + 4, true));
+    for (let sub = at + 12; sub + 8 <= end; sub += 8 + view.getUint32(sub + 4, true) + (view.getUint32(sub + 4, true) & 1)) {
+      if (id(sub) === "ifil" && sub + 10 <= end) return view.getUint16(sub + 8, true);
+    }
+  }
+  return 0;
+}
+class Sf2Voices {
+  /** sf3: whether the engine decodes SF3's Ogg Vorbis samples. A base parameter, because the constructor loads the
+   *  first SoundFont before a subclass's fields exist. */
+  constructor(instance, soundfont, options, gainDb, sf3 = false) {
     this.options = options;
+    this.gainDb = gainDb;
+    this.sf3 = sf3;
     this.wasm = instance.exports;
     this.wasm._initialize?.();
     this.output = new PlanarOutput(this.wasm.memory, this.wasm.synth_render(0));
     this.load(soundfont);
   }
   options;
-  kind = "soundfont";
-  name = SOUNDFONT_ENGINE;
+  gainDb;
+  sf3;
   wasm;
   output;
   list = [];
-  /** The GM Master Volume as an amplitude factor; FFh and the resets return it to 1. */
-  master = 1;
   /** Replaces the SoundFont; a rejected one leaves the loaded SoundFont in place (synth_load parses it first). */
   load(data) {
     const w = this.wasm, bytes = inputBytes(data, MAX_SOUNDFONT_BYTES, "SoundFont length");
+    if (!this.sf3 && soundFontVersion(bytes) === 3) throw new Error("SF3 SoundFonts play on FluidSynth only");
     const at = w.synth_buffer(bytes.byteLength);
     if (!at) throw new Error("SoundFont buffer allocation failed");
     new Uint8Array(w.memory.buffer, at, bytes.byteLength).set(bytes);
-    if (!w.synth_load(at, bytes.byteLength, this.options.sampleRate, SOUNDFONT_GAIN_DB, this.options.maxVoices)) throw new Error("Invalid SoundFont: not an SF2 file, or out of memory");
+    if (!w.synth_load(at, bytes.byteLength, this.options.sampleRate, this.gainDb, this.options.maxVoices)) throw new Error("Invalid SoundFont: not an SF2 file, or out of memory");
     const presets = [];
     for (let i = 0, count = w.synth_preset_count(); i < count; i++) {
       presets.push({ bank: w.synth_preset_bank(i), program: w.synth_preset_program(i), name: text(w.memory, w.synth_preset_name(i), 20).trim() });
@@ -452,6 +514,20 @@ class SoundFontVoices {
   }
   maxVoices() {
     return this.options.maxVoices;
+  }
+  setPreset(channel, bank, program) {
+    return this.wasm.synth_set_preset(channel, bank, program) === 1;
+  }
+  voices() {
+    return this.wasm.synth_voices();
+  }
+}
+class SoundFontVoices extends Sf2Voices {
+  kind = "soundfont";
+  name = SOUNDFONT_ENGINE;
+  master = 1;
+  constructor(instance, font, options) {
+    super(instance, font, options, SOUNDFONT_GAIN_DB);
   }
   message(status, data1, data2) {
     if (status === MIDI_RESET) this.master = 1;
@@ -468,9 +544,6 @@ class SoundFontVoices {
     const level = masterVolume(bytes, offset, length);
     if (level >= 0) this.master = (level / 16383) ** 3;
   }
-  setPreset(channel, bank, program) {
-    return this.wasm.synth_set_preset(channel, bank, program) === 1;
-  }
   render(left, right, at, n) {
     if (!this.wasm.synth_voices()) {
       left.fill(0, at, at + n);
@@ -480,10 +553,44 @@ class SoundFontVoices {
     this.wasm.synth_render(n);
     this.output.copy(left, right, at, n, this.master);
   }
-  voices() {
-    return this.wasm.synth_voices();
+  close() {
+  }
+}
+class FluidSynthVoices extends Sf2Voices {
+  kind = "fluidsynth";
+  name = "FluidSynth 2.6.3";
+  heap;
+  sysexAt;
+  master = 1;
+  constructor(instance, font, options) {
+    if (options.sampleRate > 96e3) throw new RangeError("FluidSynth supports sample rates from 8000 to 96000 Hz");
+    super(instance, font, options, -14, true);
+    this.heap = new HeapWriter(this.wasm.memory);
+    this.sysexAt = this.wasm.synth_sysex_buffer() >>> 0;
+  }
+  message(status, data1, data2) {
+    if (status === MIDI_RESET) this.master = 1;
+    this.wasm.synth_message(status, data1, data2);
+  }
+  sysex(bytes, offset, length) {
+    const level = masterVolume(bytes, offset, length);
+    if (level >= 0) {
+      this.master = level / 16383;
+      return;
+    }
+    this.heap.write(this.sysexAt, bytes, offset, length);
+    this.wasm.synth_sysex(length);
+    if (isResetMessage(bytes, offset, length)) this.message(MIDI_RESET, 0, 0);
+  }
+  render(left, right, at, n) {
+    this.wasm.synth_render(n);
+    this.output.copy(left, right, at, n, this.master);
+  }
+  silence() {
+    this.wasm.synth_silence();
   }
   close() {
+    this.wasm.synth_close();
   }
 }
 const SOUNDFONT_GAIN_DB = -6;
@@ -583,7 +690,6 @@ class Engine {
   options;
   maxFrames = RENDER_BLOCK;
   active;
-  soundfont = null;
   loaded = /* @__PURE__ */ new Map();
   get fm() {
     if (this.active instanceof FmVoices) return this.active;
@@ -617,6 +723,9 @@ class Engine {
   loop = false;
   /** The velocity of each note the file holds now (channel * 128 + note), so a new engine strikes it again. */
   held = new Uint8Array(CHANNELS * 128);
+  /** The notes that sound, for the output amp's gate; null amp: the output passes unchanged. */
+  gate = new NoteGate();
+  amp = null;
   /** Starts with voices, made from options by SoundFontVoices or FmVoices. */
   constructor(voices, options = {}) {
     this.options = normalizeOptions({ ...options, engine: voices.kind });
@@ -639,7 +748,6 @@ class Engine {
   }
   attach(voices) {
     this.loaded.set(voices.kind, voices);
-    if (voices instanceof SoundFontVoices) this.soundfont = voices;
   }
   ensure() {
     if (!this.active) throw new Error("Synth is disposed");
@@ -649,7 +757,7 @@ class Engine {
     const v = this.ensure();
     const engines = [...this.loaded.keys()].sort((a, b) => (a === "soundfont" ? -2 : a === "fm" ? -1 : 0) - (b === "soundfont" ? -2 : b === "fm" ? -1 : 0));
     const fm = v instanceof NativeProfileVoices && v.kind === "sb16-cqm" ? { banks: [...FM_BANK_NAMES], bank: v.bank, chips: 1 } : this.fm?.info();
-    return { engine: v.name, kind: v.kind, ...v.kind === "fm" ? {} : { profile: v.kind }, engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...fm ? { fm } : {} };
+    return { engine: v.name, kind: v.kind, ...v.kind === "fm" || v.kind === "fluidsynth" ? {} : { profile: v.kind }, engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...fm ? { fm } : {} };
   }
   /** The engines loaded so far. */
   has(kind) {
@@ -695,13 +803,17 @@ class Engine {
     this.active = next;
     this.restore();
   }
-  /** Replaces the SoundFont engine's SoundFont; a rejected one leaves the loaded SoundFont in place. Stops file
-   *  playback first when that engine plays. */
-  loadSoundFont(data) {
+  /** Replaces kind's SoundFont; a rejected one leaves the loaded SoundFont in place. When kind plays, file playback
+   *  stops: TinySoundFont stops first, as before, while FluidSynth stops only after a successful load, because its
+   *  bridge installs a new font only on success and a rejected file then leaves the song playing. */
+  loadSoundFont(data, kind = "soundfont") {
     this.ensure();
-    if (!this.soundfont) throw new Error("The soundfont engine is not loaded");
-    if (this.active === this.soundfont) this.stop();
-    this.soundfont.load(data);
+    const voices = this.loaded.get(kind);
+    if (!(voices instanceof SoundFontVoices || voices instanceof FluidSynthVoices)) throw new Error(`The ${kind} engine is not loaded`);
+    const playing = this.active === voices;
+    if (playing && kind === "soundfont") this.stop();
+    voices.load(data);
+    if (playing && kind === "fluidsynth") this.stop();
   }
   /** Selects the embedded bank (banks.ini's number) of every loaded FM engine: 'fm', 'sb16-opl3' and the 'sb16-cqm'
    *  profile (a new pack for its core); a file keeps playing with its state replayed. */
@@ -789,6 +901,18 @@ class Engine {
     this.ensure();
     this.silence();
   }
+  /** Sets the output amp's ADSR (amp.ts), or null for none. A change keeps the amp's level and stage, so a tweak does
+   *  not fade a playing song in again; switched on while notes sound, it starts at the sustain level. */
+  setAmp(envelope) {
+    this.ensure();
+    if (!envelope) {
+      this.amp = null;
+      return;
+    }
+    const checked = ampEnvelope(envelope);
+    if (this.amp) this.amp.envelope = checked;
+    else this.amp = new AmpStage(checked, this.options.sampleRate, this.gate.open);
+  }
   /** Moves the file to seconds: resets the channels and applies every non-note message before that time. */
   seek(seconds) {
     const song = this.requireSong();
@@ -823,13 +947,22 @@ class Engine {
    *  engine as it is (each engine resets on the GM, GM2, GS and XG resets itself). */
   apply(song, index) {
     const data = (song.messages[index] & 240) === 240 ? song.sysex.get(index) : void 0;
-    if (data) this.ensure().sysex(data, 0, data.length);
-    else this.message(song.messages[index]);
+    if (data) {
+      this.ensure().sysex(data, 0, data.length);
+      return;
+    }
+    const packed = song.messages[index];
+    this.message(packed);
+    if (packed === MIDI_RESET) this.gate.clear();
+    else this.gate.message(packed & 255, packed >>> 8 & 255, packed >>> 16 & 255);
   }
   /** Continues a loaded file on the active engine: its state up to the position, then the notes it holds. */
   restore() {
     this.chase(this.song ? this.index : 0);
-    for (let i = 0; i < this.held.length; i++) if (this.held[i]) this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+    for (let i = 0; i < this.held.length; i++) if (this.held[i]) {
+      this.ensure().message(144 | i >> 7, i & 127, this.held[i]);
+      this.gate.message(144 | i >> 7, i & 127, this.held[i]);
+    }
   }
   /** Plays file message index and keeps note on and off in held; a reset ends every held note. */
   play1(song, index) {
@@ -860,12 +993,15 @@ class Engine {
     switch (op) {
       case OP.noteOn:
         v.message(144 | a, b, c);
+        this.gate.message(144 | a, b, c);
         break;
       case OP.noteOff:
         v.message(128 | a, b, 0);
+        this.gate.message(128 | a, b, 0);
         break;
       case OP.controlChange:
         v.message(176 | a, b, c);
+        this.gate.message(176 | a, b, c);
         break;
       case OP.programChange:
         v.message(192 | a, b, 0);
@@ -884,6 +1020,7 @@ class Engine {
         break;
       case OP.reset:
         v.message(MIDI_RESET, 0, 0);
+        this.gate.clear();
         break;
       default:
         throw new RangeError("Unknown event operation");
@@ -896,15 +1033,19 @@ class Engine {
       v.message(176 | channel, controller, 0);
     }
   }
-  /** Sustain off and All Sound Off (120) on every channel: voices end at once. */
+  /** Sustain off and All Sound Off (120) on every channel: voices end at once. FluidSynth also drops its reverb and
+   *  chorus tails, which outlive All Sound Off. */
   silence() {
     this.controlAll(120);
+    if (this.active instanceof FluidSynthVoices) this.active.silence();
     this.held.fill(0);
+    this.gate.clear();
   }
   /** Sustain off and All Notes Off (123) on every channel: voices release. */
   notesOff() {
     this.controlAll(123);
     this.held.fill(0);
+    this.gate.clear();
   }
   /** The file reached its end: start again when looping, else end with the notes released. */
   finish() {
@@ -943,6 +1084,7 @@ class Engine {
         n = Math.min(n, Math.ceil((next - this.position) / this.rate));
       }
       v.render(left, right, offset + done, n);
+      this.amp?.apply(this.gate.open, left, right, offset + done, n);
       if (this.state === "playing") this.position += n * this.rate;
       done += n;
     }
@@ -951,7 +1093,6 @@ class Engine {
     for (const voice of this.loaded.values()) voice.close();
     this.loaded.clear();
     this.active = null;
-    this.soundfont = null;
     this.song = null;
   }
 }
@@ -1118,6 +1259,11 @@ class RenderSession {
   schedule(events, payloads) {
     this.queue.pushBatch(events, payloads);
   }
+  loadSoundFont(bytes, kind = "soundfont") {
+    if (kind === "soundfont") this.clear();
+    this.engine.loadSoundFont(bytes, kind);
+    if (kind === "fluidsynth") this.clear();
+  }
   clear() {
     this.queue.clear();
   }
@@ -1174,17 +1320,18 @@ class EngineLoader {
   }
   /** kind's voices; an FM engine (fm, sb16-opl3, sb16-cqm) starts on the embedded bank fmBank gives once it has
    *  loaded, so a bank selected while it loaded is the one it plays, as in the worklet. */
-  async voices(kind, fmBank = () => this.settings.fmBank) {
+  async voices(kind, fmBank = () => this.settings.fmBank, soundfont = this.soundfont) {
     const { settings } = this;
     if (isNativeProfile(kind)) {
       const part = await nativePart(kind, this.base, this.sources, true, void 0, this.onProgress, true, this.readWasm);
-      return new NativeProfileVoices(kind, instantiateProfile(part.module), new Uint8Array(part.assets), settings.sampleRate, fmBank());
+      return new NativeProfileVoices(kind, instantiateReactor(part.module), new Uint8Array(part.assets), settings.sampleRate, fmBank());
     }
     if (kind === "fm" || kind === "sb16-opl3") {
       const instance = await WebAssembly.instantiate(await this.module(kind), SYNTH_IMPORTS);
       return new FmVoices(instance, { ...settings, fmBank: fmBank() }, kind);
     }
-    const [module, font] = await Promise.all([this.module("soundfont"), soundFontBytes(this.soundfont, this.base, SOUNDFONT_ASSET, void 0, this.onProgress)]);
+    const [module, font] = await Promise.all([this.module(kind), soundFontBytes(soundfont, this.base, SOUNDFONT_ASSET, void 0, this.onProgress)]);
+    if (kind === "fluidsynth") return new FluidSynthVoices(instantiateReactor(module, kind), font, settings);
     return new SoundFontVoices(await WebAssembly.instantiate(module, SYNTH_IMPORTS), font, settings);
   }
 }
@@ -1250,20 +1397,34 @@ class OfflineSynth {
     this.engine.use(kind);
     return this.engine.info();
   }
-  /** Replaces the SoundFont engine's SoundFont with SF2 bytes or a URL relative to baseUrl, plain or Brotli-compressed;
-   *  scheduled events are cleared. Without the SoundFont engine it rejects before reading the file. */
-  async loadSoundFont(source) {
-    if (!this.engine.has("soundfont")) throw new Error("The soundfont engine is not loaded");
+  /** Replaces the SoundFont of kind's engine (TinySoundFont by default) with SF2 bytes or a URL relative to baseUrl,
+   *  plain or Brotli-compressed; scheduled events are cleared. Without that engine loaded it rejects before reading
+   *  the file. */
+  async loadSoundFont(source, kind = "soundfont") {
+    checkSoundFontEngine(kind);
+    if (!this.engine.has(kind)) throw new Error(`The ${kind} engine is not loaded`);
     const bytes = await soundFontBytes(source, this.loader.base, SOUNDFONT_ASSET, void 0, this.loader.onProgress);
-    this.session.clear();
-    this.engine.loadSoundFont(bytes);
+    this.session.loadSoundFont(bytes, kind);
     return this.engine.info();
+  }
+  /** Installs an SF2 in the target engine and selects it, chasing the playing file. */
+  async useSoundFont(source, kind = "soundfont") {
+    checkSoundFontEngine(kind);
+    if (this.loading.has(kind)) throw new Error(`The ${kind} engine is loading`);
+    const load = this.loader.voices(kind, void 0, source).then((voices) => this.engine.add(voices, true)).finally(() => this.loading.delete(kind));
+    this.loading.set(kind, load);
+    await load;
+    return this.useEngine(kind);
   }
   /** Selects the embedded bank (0 to 78, numbered as libADLMIDI's banks.ini) of every loaded FM engine: fm, sb16-opl3
    *  and sb16-cqm. */
   setFmBank(bank) {
     this.engine.setFmBank(bank);
     return this.engine.info();
+  }
+  /** The output amp's ADSR (amp.ts) on every engine, or null for none; a RangeError names a field out of range. */
+  setAmpEnvelope(envelope) {
+    this.engine.setAmp(envelope);
   }
   /** Replaces the instruments of every loaded FM engine (fm, sb16-opl3, sb16-cqm) with a WOPL bank file (bytes, or a
    *  URL relative to baseUrl). */

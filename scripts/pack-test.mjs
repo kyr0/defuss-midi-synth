@@ -25,6 +25,10 @@ synth.schedule([{type:'noteOn',time:0,channel:0,note:60,velocity:100},{type:'not
 const pcm=synth.render(48000);
 assert.ok(pcm.left.some(x=>x!==0));
 await writeFile(${JSON.stringify(resolve('output/package-consumer.wav'))},encodeWav(pcm));
+const fluid = await synth.useEngine('fluidsynth');
+assert.equal(fluid.kind, 'fluidsynth'); assert.equal(fluid.presets.length,136);
+synth.engine.stop(); synth.sendMidi([0x90,60,100],synth.session.frame/48000);
+assert.ok(synth.render(2048).right.some(x => Math.abs(x) > 0.001));
 synth.close();
 // The FM engine from the package's own assets: 79 banks, a note, and a switch back to the SoundFont.
 const fm=await OfflineSynth.create({engine:'fm',fmBank:16});

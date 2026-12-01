@@ -24,6 +24,12 @@
 .sound-card .toggle-group { display: flex; flex-wrap: wrap; width: fit-content; height: auto; margin-top: .45rem; }
 .sound-card .toggle { height: auto; min-height: 1.7rem; padding: .15rem .45rem; font-size: .92rem; }
 .sound-card .toggle[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+/* The SoundFont row under the cards: a SoundFont and the engine that plays it; the engine reads "Select engine" while a card plays. */
+.sf2-player { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: 1.2rem; }
+.sf2-player h3 { margin: 0 .5rem 0 0; font-size: .78rem; color: var(--dos-yellow); }
+.sf2-player label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-width: 100%; }
+.sf2-player .select { width: auto; min-width: 10rem; max-width: 100%; }
+.sf2-player[aria-busy="true"] { opacity: .7; }
 #card-status { margin: .7rem 0 0; color: var(--dos-yellow); }
 #card-status:empty { display: none; }
 .release { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: clamp(1.2rem, 3.5vw, 2.4rem); align-items: start; }
@@ -159,14 +165,27 @@
 }
 
 .fx { padding: clamp(.9rem, 2.5vw, 1.6rem); }
-.fx-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, .8fr); gap: 1rem; }
+.fx-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; }
+.fx-preset { display: inline-flex; align-items: center; gap: .5rem; }
+.fx-preset .select { width: auto; min-width: 12rem; }
+.fx-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .9fr) minmax(0, 1.4fr); gap: 1rem; }
+.fx-amp { grid-column: 1 / -1; }
+.fx-note { margin: 0 0 .6rem; font-size: .85rem; color: var(--muted-foreground); }
+.fx-module > .toggle-group { display: flex; width: fit-content; height: auto; margin-bottom: .8rem; }
+.fx-module > .toggle-group .toggle { height: auto; min-height: 1.7rem; padding: .15rem .45rem; }
+.fx-module > .toggle-group .toggle[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+#fx-comp { margin-bottom: .5rem; }
 .fx-module { min-width: 0; padding: .8rem; border: 1px solid var(--border); background: var(--background); }
 .fx-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 2rem; margin-bottom: .6rem; }
 .fx-heading h3 { margin: 0; font-size: .72rem; color: var(--dos-yellow); }
 .fx-heading label { display: flex; gap: .35rem; align-items: center; cursor: pointer; }
 .fx-heading input { accent-color: var(--primary); }
 .fx-knobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-items: center; gap: .8rem .4rem; }
-#fx-eq + .fx-knobs { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: .5rem; }
+.fx-knobs-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fx-knobs-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fx-knobs-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#fx-eq + .fx-knobs { margin-top: .5rem; }
+@media (max-width: 1100px) { .fx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .fx .knob-value { color: var(--dos-cyan); }
 @media (max-width: 720px) {
   .fx-grid { grid-template-columns: 1fr; }

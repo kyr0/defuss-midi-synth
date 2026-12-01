@@ -1,9 +1,10 @@
 import { FM_BANK_NAMES } from './fm-banks.ts';
 import { parseSong, type Song } from './midifile.ts';
 import { MIDI_RESET } from './parser.ts';
-import { engineKind, finite, FM_BANKS, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OP, type EngineKind, type EngineOptions, type PlaybackInfo, type SynthInfo, type MidiLoadOptions } from './types.ts';
+import { engineKind, finite, FM_BANKS, inputBytes, integer, MAX_SONG_BYTES, normalizeOptions, OP, type EngineKind, type EngineOptions, type SoundFontEngine, type PlaybackInfo, type SynthInfo, type MidiLoadOptions } from './types.ts';
 import { NativeProfileVoices } from './profile-voices.ts';
-import { FmVoices, RENDER_BLOCK, SoundFontVoices, type Voices } from './voices.ts';
+import { AmpStage, ampEnvelope, NoteGate, type AmpEnvelope } from './amp.ts';
+import { FluidSynthVoices, FmVoices, RENDER_BLOCK, SoundFontVoices, type Voices } from './voices.ts';
 
 export { SYNTH_IMPORTS, RENDER_BLOCK, SOUNDFONT_ENGINE, FM_ENGINE } from './voices.ts';
 const CHANNELS = 16;
@@ -18,7 +19,6 @@ export class Engine {
   readonly options: Required<EngineOptions>;
   readonly maxFrames = RENDER_BLOCK;
   private active: Voices | null;
-  private soundfont: SoundFontVoices | null = null;
   private readonly loaded = new Map<EngineKind, Voices>();
   private get fm(): FmVoices | null {
     if (this.active instanceof FmVoices) return this.active;
@@ -49,6 +49,9 @@ export class Engine {
   private loop = false;
   /** The velocity of each note the file holds now (channel * 128 + note), so a new engine strikes it again. */
   private readonly held = new Uint8Array(CHANNELS * 128);
+  /** The notes that sound, for the output amp's gate; null amp: the output passes unchanged. */
+  private readonly gate = new NoteGate();
+  private amp: AmpStage | null = null;
 
   /** Starts with voices, made from options by SoundFontVoices or FmVoices. */
   constructor(voices: Voices, options: EngineOptions = {}) {
@@ -67,7 +70,6 @@ export class Engine {
   }
   private attach(voices: Voices): void {
     this.loaded.set(voices.kind, voices);
-    if (voices instanceof SoundFontVoices) this.soundfont = voices;
   }
   private ensure(): Voices {
     if (!this.active) throw new Error('Synth is disposed');
@@ -78,7 +80,7 @@ export class Engine {
     const engines = [...this.loaded.keys()].sort((a, b) => (a === 'soundfont' ? -2 : a === 'fm' ? -1 : 0) - (b === 'soundfont' ? -2 : b === 'fm' ? -1 : 0));
     // On the CQM the FM information is its own bank, one chip and the embedded banks' names.
     const fm = v instanceof NativeProfileVoices && v.kind === 'sb16-cqm' ? { banks: [...FM_BANK_NAMES], bank: v.bank, chips: 1 } : this.fm?.info();
-    return { engine: v.name, kind: v.kind, ...(v.kind === 'fm' ? {} : { profile: v.kind }), engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...(fm ? { fm } : {}) };
+    return { engine: v.name, kind: v.kind, ...(v.kind === 'fm' || v.kind === 'fluidsynth' ? {} : { profile: v.kind }), engines, sampleRate: this.options.sampleRate, maxVoices: v.maxVoices(), presets: v.presets(), ...(fm ? { fm } : {}) };
   }
   /** The engines loaded so far. */
   has(kind: EngineKind): boolean { return this.loaded.has(kind); }
@@ -119,13 +121,17 @@ export class Engine {
     this.active = next;
     this.restore();
   }
-  /** Replaces the SoundFont engine's SoundFont; a rejected one leaves the loaded SoundFont in place. Stops file
-   *  playback first when that engine plays. */
-  loadSoundFont(data: Uint8Array): void {
+  /** Replaces kind's SoundFont; a rejected one leaves the loaded SoundFont in place. When kind plays, file playback
+   *  stops: TinySoundFont stops first, as before, while FluidSynth stops only after a successful load, because its
+   *  bridge installs a new font only on success and a rejected file then leaves the song playing. */
+  loadSoundFont(data: Uint8Array, kind: SoundFontEngine = 'soundfont'): void {
     this.ensure();
-    if (!this.soundfont) throw new Error('The soundfont engine is not loaded');
-    if (this.active === this.soundfont) this.stop();
-    this.soundfont.load(data);
+    const voices = this.loaded.get(kind);
+    if (!(voices instanceof SoundFontVoices || voices instanceof FluidSynthVoices)) throw new Error(`The ${kind} engine is not loaded`);
+    const playing = this.active === voices;
+    if (playing && kind === 'soundfont') this.stop();
+    voices.load(data);
+    if (playing && kind === 'fluidsynth') this.stop();
   }
   /** Selects the embedded bank (banks.ini's number) of every loaded FM engine: 'fm', 'sb16-opl3' and the 'sb16-cqm'
    *  profile (a new pack for its core); a file keeps playing with its state replayed. */
@@ -192,6 +198,15 @@ export class Engine {
   }
   /** Ends every sound at once; queued and file events still follow. */
   panic(): void { this.ensure(); this.silence(); }
+  /** Sets the output amp's ADSR (amp.ts), or null for none. A change keeps the amp's level and stage, so a tweak does
+   *  not fade a playing song in again; switched on while notes sound, it starts at the sustain level. */
+  setAmp(envelope: AmpEnvelope | null): void {
+    this.ensure();
+    if (!envelope) { this.amp = null; return; }
+    const checked = ampEnvelope(envelope);
+    if (this.amp) this.amp.envelope = checked;
+    else this.amp = new AmpStage(checked, this.options.sampleRate, this.gate.open);
+  }
   /** Moves the file to seconds: resets the channels and applies every non-note message before that time. */
   seek(seconds: number): void {
     const song = this.requireSong();
@@ -223,13 +238,20 @@ export class Engine {
    *  engine as it is (each engine resets on the GM, GM2, GS and XG resets itself). */
   private apply(song: Song, index: number): void {
     const data = (song.messages[index]! & 0xf0) === 0xf0 ? song.sysex.get(index) : undefined;
-    if (data) this.ensure().sysex(data, 0, data.length);
-    else this.message(song.messages[index]!);
+    if (data) { this.ensure().sysex(data, 0, data.length); return; }
+    const packed = song.messages[index]!;
+    this.message(packed);
+    // The amp's gate hears the file's notes, pedals and resets as the engine plays them, chased state included.
+    if (packed === MIDI_RESET) this.gate.clear();
+    else this.gate.message(packed & 0xff, packed >>> 8 & 0xff, packed >>> 16 & 0xff);
   }
   /** Continues a loaded file on the active engine: its state up to the position, then the notes it holds. */
   private restore(): void {
     this.chase(this.song ? this.index : 0);
-    for (let i = 0; i < this.held.length; i++) if (this.held[i]) this.ensure().message(0x90 | i >> 7, i & 127, this.held[i]!);
+    for (let i = 0; i < this.held.length; i++) if (this.held[i]) {
+      this.ensure().message(0x90 | i >> 7, i & 127, this.held[i]!);
+      this.gate.message(0x90 | i >> 7, i & 127, this.held[i]!);
+    }
   }
   /** Plays file message index and keeps note on and off in held; a reset ends every held note. */
   private play1(song: Song, index: number): void {
@@ -256,15 +278,15 @@ export class Engine {
   dispatch(op: number, a: number, b: number, c: number): void {
     const v = this.ensure();
     switch (op) {
-      case OP.noteOn: v.message(0x90 | a, b, c); break;
-      case OP.noteOff: v.message(0x80 | a, b, 0); break;
-      case OP.controlChange: v.message(0xb0 | a, b, c); break;
+      case OP.noteOn: v.message(0x90 | a, b, c); this.gate.message(0x90 | a, b, c); break;
+      case OP.noteOff: v.message(0x80 | a, b, 0); this.gate.message(0x80 | a, b, 0); break;
+      case OP.controlChange: v.message(0xb0 | a, b, c); this.gate.message(0xb0 | a, b, c); break;
       case OP.programChange: v.message(0xc0 | a, b, 0); break;
       case OP.pitchBend: v.message(0xe0 | a, b & 0x7f, b >> 7); break;
       case OP.channelPressure: v.message(0xd0 | a, b, 0); break;
       case OP.polyPressure: v.message(0xa0 | a, b, c); break;
       case OP.preset: v.setPreset(a, b, c); break;
-      case OP.reset: v.message(MIDI_RESET, 0, 0); break;
+      case OP.reset: v.message(MIDI_RESET, 0, 0); this.gate.clear(); break;
       default: throw new RangeError('Unknown event operation');
     }
   }
@@ -275,10 +297,16 @@ export class Engine {
       v.message(0xb0 | channel, controller, 0);
     }
   }
-  /** Sustain off and All Sound Off (120) on every channel: voices end at once. */
-  private silence(): void { this.controlAll(120); this.held.fill(0); }
+  /** Sustain off and All Sound Off (120) on every channel: voices end at once. FluidSynth also drops its reverb and
+   *  chorus tails, which outlive All Sound Off. */
+  private silence(): void {
+    this.controlAll(120);
+    if (this.active instanceof FluidSynthVoices) this.active.silence();
+    this.held.fill(0);
+    this.gate.clear();
+  }
   /** Sustain off and All Notes Off (123) on every channel: voices release. */
-  private notesOff(): void { this.controlAll(123); this.held.fill(0); }
+  private notesOff(): void { this.controlAll(123); this.held.fill(0); this.gate.clear(); }
   /** The file reached its end: start again when looping, else end with the notes released. */
   private finish(): void {
     if (this.loop && this.endFrame > 0) {
@@ -309,6 +337,7 @@ export class Engine {
         n = Math.min(n, Math.ceil((next - this.position) / this.rate));
       }
       v.render(left, right, offset + done, n);
+      this.amp?.apply(this.gate.open, left, right, offset + done, n);
       if (this.state === 'playing') this.position += n * this.rate;
       done += n;
     }
@@ -316,7 +345,7 @@ export class Engine {
   close(): void {
     for (const voice of this.loaded.values()) voice.close();
     this.loaded.clear();
-    this.active = null; this.soundfont = null; this.song = null;
+    this.active = null; this.song = null;
   }
 }
 

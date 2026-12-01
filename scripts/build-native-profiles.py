@@ -97,7 +97,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('profiles',nargs='+',choices=['sb16-cqm','awe32','awe64','sb-pci128','gus-gf1']); p.add_argument('--cache',type=Path,default=ROOT/'profile-assets/sources'); p.add_argument('--local-awe',action='store_true',help='Allow local build of AWE32Emu (driver redistribution license undecided)'); a=p.parse_args()
     if any(x in a.profiles for x in ('awe32','awe64')) and not a.local_awe: raise SystemExit('AWE32Emu driver is not licensed for redistribution; --local-awe builds only for local evaluation')
     for cmd in ['emcc','em++','emar','node','git']:
-        if not shutil.which(cmd): raise SystemExit(f'Missing {cmd}; activate a pinned Emscripten SDK first (upstream uses 4.0.10)')
+        if not shutil.which(cmd): raise SystemExit(f'Missing {cmd}; activate a pinned Emscripten SDK first (this project pins 7.0.1)')
     dest=ROOT/'vendor/runtime/profiles'; dest.mkdir(parents=True,exist_ok=True)
     a.cache=a.cache.resolve(); a.cache.mkdir(parents=True,exist_ok=True)
     for profile in dict.fromkeys(a.profiles):
